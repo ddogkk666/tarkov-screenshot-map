@@ -21,7 +21,7 @@
 
 ## 下载和使用
 
-1. 到 [Releases](../../releases) 下载最新的 `塔科夫地图.zip`，解压到任意位置。
+1. 到 [Releases](../../releases/latest) 下载最新的 `TarkovMap-vX.Y.Z.zip`，解压到任意位置。
 2. 双击 `TarkovMap.exe`。程序没有数字签名，Windows 可能会提示“已保护你的电脑”，点“更多信息”→“仍要运行”即可。
 3. 程序会自动找到截图文件夹（`文档\Escape from Tarkov\Screenshots`）和游戏日志文件夹（`游戏安装目录\Logs`）。找不到的话，在窗口左边点“更改”手动填路径。
 4. 进入战局后按截图键（游戏默认 `PrtSc`）。
