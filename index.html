@@ -1,0 +1,1596 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>塔科夫截图定位地图</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --line: #2c3038; --text: #e6e3da; --muted: #8d9099;
+    --accent: #d6b25e; --ok: #6fbf73; --warn: #e0a040; --bad: #e06060;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.5 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; }
+  body { display: flex; }
+  aside { width: 300px; flex: none; background: var(--panel); border-right: 1px solid var(--line);
+    padding: 14px 14px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 16px; margin: 0; letter-spacing: .5px; }
+  h1 small { display: block; font-size: 12px; color: var(--muted); font-weight: normal; margin-top: 2px; }
+  section { display: flex; flex-direction: column; gap: 6px; }
+  section > label, .lbl { font-size: 12px; color: var(--muted); }
+  select, input[type=text], input[type=password], textarea, button {
+    width: 100%; background: #252931; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 7px 9px; font: inherit; }
+  button { cursor: pointer; text-align: left; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #3a3220; border-color: #6b5a2e; }
+  .row { display: flex; gap: 6px; }
+  .row > * { flex: 1; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .pos { font-family: Consolas, monospace; font-size: 13px; background: #15171b; border: 1px solid var(--line);
+    border-radius: 6px; padding: 8px 10px; white-space: pre; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  .hint { font-size: 12px; color: var(--muted); }
+  .hint b { color: var(--text); font-weight: normal; }
+  details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  details[open] summary { margin-bottom: 6px; }
+  #map { flex: 1; background: #0e0f12; }
+  .leaflet-container { background: #0e0f12; }
+  .leaflet-control-attribution { background: rgba(20,22,26,.8) !important; color: var(--muted) !important; }
+  .leaflet-control-attribution a { color: var(--accent) !important; }
+  .player-icon { pointer-events: none; }
+  .player-icon .wrap { width: 44px; height: 44px; display: grid; place-items: center; }
+  .player-icon svg { filter: drop-shadow(0 0 3px rgba(0,0,0,.9)); }
+  .player-icon.stale svg { opacity: .55; }
+  .map-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); z-index: 500; pointer-events: none; }
+  .base-dim { opacity: .35; }
+  .paths { display: flex; flex-direction: column; gap: 4px; }
+  .paths .p { display: flex; gap: 6px; align-items: center; }
+  .paths code { flex: 1; font: 11.5px/1.35 Consolas, "Microsoft YaHei UI", monospace; color: #cfcab9; background: #15171b;
+    border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; word-break: break-all; }
+  .paths .miss code { color: var(--muted); }
+  .paths button { width: auto; flex: none; padding: 4px 8px; font-size: 12px; }
+  .tasklist { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; background: #15171b; }
+  .tasklist label { display: flex; gap: 8px; align-items: flex-start; padding: 5px 8px; cursor: pointer; font-size: 13px; }
+  .tasklist label + label { border-top: 1px solid #22252c; }
+  .tasklist label:hover { background: #1f232a; }
+  .tasklist input { margin-top: 3px; flex: none; }
+  .tasklist .tn { display: block; }
+  .tasklist .tm { display: block; font-size: 11px; color: var(--muted); }
+  .tasklist .sel .tn { color: #ff8fc3; }
+  .tasklist .empty { padding: 8px; font-size: 12px; color: var(--muted); }
+  .leaflet-tooltip.task-label .lbl-in { border: 1px solid rgba(255,126,182,.6); color: #ffd0e6; }
+  .wplist { display: flex; flex-direction: column; gap: 2px; }
+  .wplist .wp { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 3px 4px; border-radius: 5px; }
+  .wplist .wp.on { background: #1d3532; }
+  .wplist .wp .nm { flex: 1; cursor: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wplist .wp .d { font-family: Consolas, monospace; color: var(--accent); font-size: 12px; }
+  .wplist .wp button { width: auto; padding: 2px 7px; font-size: 12px; flex: none; }
+  #wpAdd.on { background: #1d3532; border-color: #5ee0d0; color: #5ee0d0; }
+  #map.adding, #map.adding .leaflet-interactive { cursor: crosshair; }
+  .poi-icon svg { filter: drop-shadow(0 0 2px rgba(0,0,0,.9)); }
+  .place-icon { pointer-events: none; }
+  .place { position: absolute; white-space: nowrap; color: rgba(255,255,255,.82); font-weight: 600; letter-spacing: .5px;
+    text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 6px rgba(0,0,0,.8); transition: transform .35s ease-out; }
+  .leaflet-tooltip.lock-label .lbl-in { color: #f1dca0; font-size: 11px; padding: 0 4px; }
+  .leaflet-tooltip.switch-label .lbl-in { color: #f8e58a; }
+  .leaflet-tooltip.btr-label .lbl-in { color: #c8d6ff; }
+  .leaflet-tooltip.wp-label .lbl-in { border: 1px solid rgba(94,224,208,.6); color: #c9fff8; }
+  .wp-icon svg, .ring-icon svg { overflow: visible; }
+  .ring-icon, .wp-icon, .target-icon { pointer-events: none; }
+  .wp-icon { pointer-events: auto; cursor: pointer; }
+  @keyframes pulse { 0% { transform: scale(.6); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+  .target-icon .ring { width: 34px; height: 34px; border: 3px solid #5ee0d0; border-radius: 50%; animation: pulse 1.4s ease-out infinite; }
+  /* 导航提示：大箭头 + 名字 + 距离 */
+  .navhud { display: none; position: absolute; z-index: 950; left: 50%; transform: translateX(-50%); top: 10px;
+    align-items: center; gap: 8px; padding: 5px 12px 5px 8px; border-radius: 20px; background: rgba(14,15,18,.85);
+    border: 1px solid rgba(94,224,208,.5); color: #e6fffb; font-size: 13px; pointer-events: none; white-space: nowrap; }
+  .navhud.show { display: flex; }
+  .navhud svg { flex: none; transition: transform .3s ease-out; }
+  .navhud .d { font-family: Consolas, monospace; color: #5ee0d0; font-size: 14px; }
+  body.overlay .navhud { top: auto; bottom: 14px; font-size: 12px; }
+  body:not(.overlay) .navhud { left: calc(300px + (100% - 300px) / 2); }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; text-align: center; padding: 6px 0; background: #252931; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: #3a3220; color: var(--accent); }
+  .near { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+  .near div { display: flex; gap: 8px; align-items: baseline; }
+  .near .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .near .d { font-family: Consolas, monospace; color: var(--accent); }
+  .near .dir { color: var(--muted); font-size: 12px; width: 3em; text-align: right; }
+  .swatches { display: flex; gap: 5px; flex: 1; flex-wrap: wrap; }
+  .swatches button { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 2px solid #111; flex: none; }
+  .swatches button.on { border-color: #fff; box-shadow: 0 0 0 1px #111; }
+  #teamColorPick { flex: none; width: 26px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; }
+  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; transform: translateY(-1px); }
+  .leaflet-tooltip.ex-label { background: rgba(14,15,18,.82); color: #eee; border: 0; box-shadow: none;
+    padding: 1px 6px; font: 12px "Microsoft YaHei UI", sans-serif; border-radius: 4px; }
+  .leaflet-tooltip.ex-label::before { display: none; }
+
+  /* ---------- 小地图覆盖模式 (?overlay=1) ---------- */
+  #gear, .hud { display: none; }
+  body.overlay { position: relative; overflow: hidden; }
+  body.overlay aside { display: none; position: absolute; z-index: 1000; left: 0; top: 0; bottom: 0;
+    width: min(290px, 100%); box-shadow: 4px 0 16px rgba(0,0,0,.6); }
+  body.overlay.panel aside { display: flex; }
+  body.overlay #gear { display: block; position: absolute; z-index: 1001; top: 6px; left: 6px; width: 28px; height: 28px;
+    padding: 0; text-align: center; font-size: 15px; line-height: 26px; background: rgba(20,22,26,.85); }
+  body.overlay.panel #gear { left: calc(min(290px, 100%) - 34px); }
+  body.overlay .hud { display: block; position: absolute; z-index: 900; top: 6px; left: 40px; right: 6px;
+    pointer-events: none; font-size: 12px; line-height: 1.45; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  body.overlay .hud .t { color: var(--accent); }
+  body.overlay .hud .row2 { display: flex; gap: 6px; align-items: baseline; }
+  body.overlay .hud .row2 .d { font-family: Consolas, monospace; color: var(--accent); }
+  body.overlay .hud .row2 .dir { color: #bbb; }
+  body.overlay .leaflet-control-zoom { display: none; }
+  body.overlay .leaflet-control-attribution { display: none; }
+  .credit { display: none; }
+  body.overlay .credit { display: block; position: absolute; right: 4px; bottom: 2px; z-index: 900; font-size: 9px;
+    color: var(--muted); pointer-events: none; text-shadow: 0 0 2px #000; }
+  /* 朝向旋转：地图容器换成能盖满窗口的大正方形，绕中心旋转 */
+  #map.rot { position: absolute; flex: none; transition: transform .35s ease-out; }
+  /* 撤离点名字反向旋转，保持正着读 */
+  .leaflet-tooltip.ex-label { background: none; padding: 0; }
+  .ex-label .lbl-in { display: inline-block; background: rgba(14,15,18,.82); padding: 1px 6px; border-radius: 4px;
+    transform: rotate(var(--counter, 0deg)); transition: transform .35s ease-out; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>塔科夫截图定位地图<small>按截图键即可在地图上标出你的位置</small></h1>
+
+  <section>
+    <label for="mapSel">地图</label>
+    <select id="mapSel"></select>
+    <div class="row">
+      <select id="floorSel" title="楼层"></select>
+    </div>
+  </section>
+
+  <section>
+    <span class="lbl">路径点 / 导航</span>
+    <button id="wpAdd">＋ 添加路径点（然后点地图）</button>
+    <div class="hint">也可以在地图上<b>右键</b>直接添加。点地图上的路径点或任务点，就会开始导航到那里。</div>
+    <div class="wplist" id="wpList"></div>
+    <label for="navSel" class="lbl" style="margin-top:4px">导航到</label>
+    <select id="navSel"></select>
+    <label class="check"><input type="checkbox" id="navArrows" checked> 角色周围显示指向箭头（路径点和任务）</label>
+  </section>
+
+  <section id="ovSection" style="display:none">
+    <span class="lbl">游戏内小地图（悬浮在游戏画面上）</span>
+    <button id="ovToggle">打开小地图</button>
+    <div class="status"><span class="dot" id="ovDot"></span><span id="ovStatus">未打开</span></div>
+    <label class="check"><input type="checkbox" id="ovFollow"> 截图后自动居中角色</label>
+    <label class="check"><input type="checkbox" id="ovRotate"> 地图跟随角色朝向旋转（朝向始终向上）</label>
+    <label class="check"><input type="checkbox" id="ovPeek"> 只在截图后显示小地图</label>
+    <div class="row" id="ovPeekRow" style="align-items:center;padding-left:22px">
+      <span class="hint" style="flex:none">显示</span>
+      <input type="number" id="ovPeekSecs" min="2" max="120" step="1" style="width:4.5em;flex:none;padding:4px 6px">
+      <span class="hint" style="flex:1">秒后自动隐藏（解锁时会多显示 10 秒方便拖动）</span>
+    </div>
+    <label class="check"><input type="checkbox" id="ovLocked"> 锁定（鼠标穿透，Ctrl+Alt+M）</label>
+    <div class="row" style="align-items:center">
+      <span class="hint" style="flex:none">不透明度</span>
+      <input type="range" id="ovAlpha" min="60" max="255" step="5" style="flex:1">
+      <span class="hint" id="ovAlphaVal" style="flex:none;width:3em;text-align:right"></span>
+    </div>
+  </section>
+
+  <section id="teamSection">
+    <span class="lbl">队友共享位置（密码一样的人自动连在一起）</span>
+    <input type="text" id="teamName" maxlength="16" placeholder="你的昵称（队友会看到）">
+    <div class="row" style="align-items:center">
+      <span class="hint" style="flex:none">我的颜色</span>
+      <div class="swatches" id="teamColors"></div>
+      <input type="color" id="teamColorPick" title="自己调颜色">
+    </div>
+    <div class="row">
+      <input type="password" id="teamPass" maxlength="64" placeholder="队伍密码" autocomplete="off" style="flex:1">
+      <button id="teamShowPass" style="flex:none;width:auto;padding:4px 10px;font-size:12px">显示</button>
+    </div>
+    <div class="row">
+      <button id="teamGen">随机生成密码</button>
+      <button id="teamCopy">复制密码</button>
+    </div>
+    <button id="teamToggle" class="primary">加入队伍</button>
+    <div class="status"><span class="dot" id="teamDot"></span><span id="teamStatus">未加入</span></div>
+    <div class="near" id="teamList"></div>
+    <div class="hint">只在你按截图键时发送位置，内容用密码加密。地图上显示每个队友最近一次截图时的位置和朝向。</div>
+    <details>
+      <summary>中转服务器（一般不用改）</summary>
+      <textarea id="teamRelays" rows="3" spellcheck="false" style="font:11.5px Consolas,monospace;resize:vertical"></textarea>
+      <div class="row" style="margin-top:6px">
+        <button id="teamRelaySave">保存</button>
+        <button id="teamRelayReset">恢复默认</button>
+      </div>
+      <div class="hint">每行一个 MQTT WebSocket 地址，同时连接全部，任意一个能用就行。队友之间至少要有一个相同的地址。</div>
+    </details>
+  </section>
+
+  <section>
+    <span class="lbl">截图文件夹（必选）</span>
+    <div class="paths" id="shotPaths"><div class="p"><code>文档\Escape from Tarkov\Screenshots</code></div></div>
+    <button id="pickShots" class="primary">选择截图文件夹…</button>
+    <div class="status"><span class="dot" id="shotDot"></span><span id="shotStatus">未连接</span></div>
+    <label class="check"><input type="checkbox" id="autoDel"> 读到位置后自动删除截图</label>
+    <label class="check" id="permRow" style="display:none;padding-left:22px"><input type="checkbox" id="permDel"> 永久删除（不进回收站，无法恢复）</label>
+    <button id="cleanOld">清理文件夹里已有的定位截图…</button>
+  </section>
+
+  <section>
+    <span class="lbl">游戏日志文件夹（可选，用来自动切换地图）</span>
+    <div class="paths" id="logPaths"><div class="p"><code>游戏安装目录\Logs（官方启动器默认 C:\Battlestate Games\Escape from Tarkov\Logs）</code></div></div>
+    <button id="pickLogs">选择 Logs 文件夹…</button>
+    <div class="status"><span class="dot" id="logDot"></span><span id="logStatus">未连接</span></div>
+  </section>
+
+  <section>
+    <span class="lbl">当前位置</span>
+    <div class="pos" id="posBox">还没有位置数据</div>
+    <label class="check"><input type="checkbox" id="follow" checked> 新位置时自动居中</label>
+    <label class="check"><input type="checkbox" id="trail" checked> 显示本局轨迹</label>
+    <button id="clearTrail">清除轨迹</button>
+  </section>
+
+  <section>
+    <span class="lbl">撤离点</span>
+    <div class="seg" id="factionSeg">
+      <button data-f="pmc">PMC</button><button data-f="scav">Scav</button><button data-f="all">全部</button>
+    </div>
+    <label class="check"><input type="checkbox" id="showEx" checked> 显示撤离点</label>
+    <label class="check"><input type="checkbox" id="showTr" checked> 显示转图点</label>
+    <label class="check"><input type="checkbox" id="showPlaces" checked> 显示地名</label>
+    <label class="check"><input type="checkbox" id="showLocks"> 显示上锁的门（标钥匙名）</label>
+    <label class="check"><input type="checkbox" id="showSwitches" checked> 显示电闸 / 开关</label>
+    <label class="check"><input type="checkbox" id="showBtr" checked> 显示 BTR 停靠站</label>
+    <label class="check"><input type="checkbox" id="showLabels" checked> 显示名称</label>
+    <div class="hint">
+      <span class="sw" style="background:#6fbf73"></span> PMC
+      <span class="sw" style="background:#5ea8e0;margin-left:8px"></span> Scav
+      <span class="sw" style="background:#c58be0;margin-left:8px"></span> 共用/合作
+      <span class="sw" style="background:#e0a040;margin-left:8px"></span> 转图
+    </div>
+    <span class="lbl" style="margin-top:4px">离你最近</span>
+    <div class="near" id="nearList"><span class="hint">有位置后显示</span></div>
+  </section>
+
+  <section>
+    <span class="lbl">任务</span>
+    <input type="text" id="taskSearch" placeholder="搜索任务名 / 商人 / 目标">
+    <label class="check"><input type="checkbox" id="taskOnlyMap" checked> 只看当前地图的任务</label>
+    <div class="tasklist" id="taskList"></div>
+    <div class="row" style="align-items:center">
+      <span class="hint" id="taskCount" style="flex:1">未选任务</span>
+      <button id="taskClear" style="flex:none;width:auto;padding:4px 10px;font-size:12px">清空</button>
+    </div>
+    <label class="check"><input type="checkbox" id="taskShow" checked> 在地图上显示选中任务的位置</label>
+  </section>
+
+  <details>
+    <summary>手动输入 / 测试</summary>
+    <section>
+      <input type="text" id="manual" placeholder="粘贴截图文件名，或输入 x, y, z">
+      <button id="manualGo">在地图上显示</button>
+    </section>
+  </details>
+
+  <details>
+    <summary>使用说明</summary>
+    <div class="hint">
+      1. 双击桌面上的 <b>塔科夫地图</b>（或程序目录里的 TarkovMap.exe）。它会在托盘里后台运行，自动找到截图文件夹和游戏日志，不用手动选。找不到时在上面点“更改”填路径。<br>
+      2. 进入战局后按截图键（默认 <b>PrtSc</b>），一两秒内地图上就会出现你的位置和朝向；进战局时会按日志自动切换地图。<br>
+      3. 楼层默认按你的高度自动切换，也可以手动选。<br>
+      4. 游戏内小地图：在上面点“打开小地图”，或者右键托盘图标。游戏要设成“无边框窗口”。<b>Ctrl+Alt+M</b> 锁定/解锁（锁定后鼠标会穿过小地图），<b>Ctrl+Alt+H</b> 隐藏，<b>Ctrl+Alt+↑↓</b> 透明度，<b>Ctrl+Alt+Q</b> 关闭小地图。<br>
+      5. “自动清理截图”只处理文件名里带坐标的游戏截图，会移到回收站，需要时可以还原。<br>
+      6. 队友共享：填一样的密码点“加入队伍”就能互相看到位置。位置加密后经公共中转服务器发送，能直连时点对点发送。<br>
+      7. 完全退出：右键托盘图标 → 退出。<br><br>
+      原理：游戏截图时会把坐标和朝向写进文件名。本工具只读文件名和日志文本，不读游戏内存，不碰游戏的网络数据，也不修改游戏文件。截图会越来越多，记得定期清理那个文件夹。
+    </div>
+  </details>
+
+  <div class="hint" style="margin-top:auto">地图与坐标校准数据来自 <a href="https://tarkov.dev" target="_blank" style="color:var(--accent)">tarkov.dev</a> 社区项目。</div>
+</aside>
+<div id="map"></div>
+<button id="gear" title="设置">⚙</button>
+<div class="hud" id="hud"></div>
+<div class="credit">地图: tarkov.dev</div>
+<div class="navhud" id="navHud">
+  <svg width="30" height="30" viewBox="-15 -15 30 30" id="navArrow"><path d="M0 -13 L9 9 L0 4 L-9 9 Z" fill="#5ee0d0" stroke="#0b2420" stroke-width="1.5"/></svg>
+  <span class="nm" id="navName"></span><span class="d" id="navDist"></span>
+</div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="maps-config.js"></script>
+<script src="extracts.js"></script>
+<script src="tasks.js"></script>
+<script src="places.js"></script>
+<script>
+"use strict";
+const SVGNS = "http://www.w3.org/2000/svg";
+const ASSET_ORIGIN = "https://assets.tarkov.dev/";
+// 通过 serve.js 打开时走本地代理（带磁盘缓存），直接双击打开 html 时直连
+const ASSET_BASE = location.protocol.startsWith("http") ? "/tdassets/" : ASSET_ORIGIN;
+const asset = (u) => u && u.startsWith(ASSET_ORIGIN) ? ASSET_BASE + u.slice(ASSET_ORIGIN.length) : u;
+
+const NAMES = {
+  "customs": "海关 Customs", "factory": "工厂 Factory", "woods": "森林 Woods",
+  "shoreline": "海岸线 Shoreline", "interchange": "立交桥 Interchange", "reserve": "储备站 Reserve",
+  "lighthouse": "灯塔 Lighthouse", "streets-of-tarkov": "塔科夫街区 Streets", "ground-zero": "中心区 Ground Zero",
+  "the-lab": "实验室 The Lab", "the-labyrinth": "迷宫 Labyrinth", "terminal": "码头 Terminal", "icebreaker": "破冰船 Icebreaker",
+  "night-factory": "夜间工厂 Night Factory", "ground-zero-21": "中心区 21+",
+};
+const ORDER = ["customs","factory","night-factory","woods","shoreline","interchange","reserve","lighthouse","streets-of-tarkov","ground-zero","ground-zero-21","the-lab","the-labyrinth","terminal","icebreaker"];
+// 同一张底图、撤离点不同的变体
+const VARIANTS = { "night-factory": "factory", "ground-zero-21": "ground-zero" };
+// 日志里的 Location 值 -> 地图
+const LOCATION_IDS = {
+  bigmap: "customs", factory4_day: "factory", factory4_night: "night-factory", woods: "woods",
+  shoreline: "shoreline", interchange: "interchange", laboratory: "the-lab", rezervbase: "reserve",
+  lighthouse: "lighthouse", tarkovstreets: "streets-of-tarkov", sandbox: "ground-zero",
+  sandbox_high: "ground-zero-21", labyrinth: "the-labyrinth", terminal: "terminal", icebreaker: "icebreaker",
+};
+
+const MAPS = {};
+for (const m of window.TARKOV_MAPS) MAPS[m.normalizedName] = m;
+for (const [v, base] of Object.entries(VARIANTS)) if (MAPS[base]) MAPS[v] = MAPS[base];
+const EXTRACTS = window.TARKOV_EXTRACTS || {};
+const FACTION_COLOR = { pmc: "#6fbf73", scav: "#5ea8e0", shared: "#c58be0", transit: "#e0a040" };
+
+const $ = (id) => document.getElementById(id);
+// 小地图覆盖模式：由 小地图.bat 打开，窗口标题用固定英文名，方便控制脚本找到窗口
+const OVERLAY = new URLSearchParams(location.search).has("overlay");
+if (OVERLAY) {
+  document.body.classList.add("overlay");
+  document.title = "TarkovMiniMap";
+  $("gear").onclick = () => document.body.classList.toggle("panel");
+  $("follow").checked = true;
+}
+// 小地图窗口的设置（在主页面里改，这里定时读取）
+const ov = { follow: true, rotate: false };
+let mapRot = 0;   // 当前旋转角度（累计值，避免 359°→1° 时转一大圈）
+
+function layoutRotation() {
+  const el = $("map");
+  const on = OVERLAY && ov.rotate;
+  el.classList.toggle("rot", on);
+  if (on) {
+    const w = document.body.clientWidth, h = document.body.clientHeight;
+    const d = Math.ceil(Math.hypot(w, h)) + 2;
+    Object.assign(el.style, { width: d + "px", height: d + "px", left: (w - d) / 2 + "px", top: (h - d) / 2 + "px" });
+  } else {
+    Object.assign(el.style, { width: "", height: "", left: "", top: "", transform: "" });
+    el.style.setProperty("--counter", "0deg");
+    mapRot = 0;
+  }
+  if (map) map.invalidateSize({ animate: false });
+}
+function applyRotation() {
+  if (!OVERLAY || !ov.rotate || !map) return;
+  const p = state.last;
+  if (!p || p.mapKey !== state.mapKey) return;
+  // 让角色朝向在屏幕上指向正上方（-90°）
+  const target = -90 - headingDeg(p);
+  const delta = ((target - mapRot) % 360 + 540) % 360 - 180;
+  mapRot += delta;
+  $("map").style.transform = `rotate(${mapRot}deg)`;
+  $("map").style.setProperty("--counter", `${-mapRot}deg`);
+  map.panTo(toLatLng(p.x, p.z), { animate: false });
+}
+function setOverlayView(s) {
+  const rotChanged = s.rotate !== ov.rotate;
+  ov.follow = s.follow; ov.rotate = s.rotate;
+  $("follow").checked = ov.follow || ov.rotate;   // 旋转时一定居中
+  if (rotChanged) {
+    layoutRotation();
+    if (ov.rotate) applyRotation();
+    else if (state.last && state.last.mapKey === state.mapKey) map.panTo(toLatLng(state.last.x, state.last.z), { animate: false });
+  }
+}
+if (OVERLAY && location.protocol.startsWith("http")) {
+  const pull = () => fetch("/api/overlay/settings").then((r) => r.json()).then(setOverlayView).catch(() => {});
+  pull();
+  setInterval(pull, 1500);
+  window.addEventListener("resize", () => { if (ov.rotate) { layoutRotation(); applyRotation(); } });
+}
+const state = {
+  mapKey: localStorage.getItem("mapKey") || "customs",
+  floor: "auto",
+  last: null,          // {x,y,z,qx,qy,qz,qw,time,name}
+  trail: [],
+  faction: localStorage.getItem("faction") || "pmc",
+};
+let map, svgRoot = null, svgGroups = {}, floorTile = null, marker = null, trailLine = null, loadToken = 0, exLayer = null;
+
+/* ---------- 坐标换算（与 tarkov.dev 相同的 CRS） ---------- */
+function rotate(latLng, deg) {
+  if (!latLng.lng && !latLng.lat) return L.latLng(0, 0);
+  if (!deg) return latLng;
+  const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const x = latLng.lng, y = latLng.lat;
+  return L.latLng(x * s + y * c, x * c - y * s);
+}
+function makeCRS(m) {
+  const t = m.transform || [1, 0, 1, 0];
+  return L.extend({}, L.CRS.Simple, {
+    transformation: new L.Transformation(t[0], t[1], -t[2], t[3]),
+    projection: L.extend({}, L.Projection.LonLat, {
+      project: (ll) => L.Projection.LonLat.project(rotate(ll, m.coordinateRotation)),
+      unproject: (p) => rotate(L.Projection.LonLat.unproject(p), -(m.coordinateRotation || 0)),
+    }),
+  });
+}
+const toLatLng = (x, z) => L.latLng(z, x);
+const boundsOf = (b) => b && L.latLngBounds([b[0][1], b[0][0]], [b[1][1], b[1][0]]);
+
+/* ---------- 地图加载 ---------- */
+function fillMapSelect() {
+  const sel = $("mapSel");
+  for (const k of ORDER) if (MAPS[k]) sel.add(new Option(NAMES[k] || k, k));
+  if (!MAPS[state.mapKey]) state.mapKey = "customs";
+  sel.value = state.mapKey;
+  sel.onchange = () => setMap(sel.value, true);
+}
+
+function fillFloorSelect(m) {
+  const sel = $("floorSel");
+  sel.innerHTML = "";
+  sel.add(new Option("楼层：按高度自动", "auto"));
+  sel.add(new Option("楼层：地面/主层", "main"));
+  (m.layers || []).forEach((l, i) => sel.add(new Option("楼层：" + l.name, String(i))));
+  sel.value = "auto";
+  sel.disabled = !(m.layers || []).length;
+  sel.onchange = () => { state.floor = sel.value; applyFloor(); };
+}
+
+function sanitizeSvg(text) {
+  const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+  const root = doc.documentElement;
+  if (root.nodeName !== "svg") throw new Error("SVG 解析失败");
+  root.querySelectorAll("script, foreignObject").forEach((n) => n.remove());
+  for (const el of [root, ...root.querySelectorAll("*")]) {
+    for (const a of [...el.attributes]) {
+      if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+    }
+  }
+  return root;
+}
+
+async function setMap(key, userChose) {
+  state.mapKey = key;
+  localStorage.setItem("mapKey", key);
+  $("mapSel").value = key;
+  if (userChose !== "keepTrail") { state.trail = []; }
+  const m = MAPS[key];
+  const token = ++loadToken;
+  if (map) { map.remove(); map = null; }
+  svgRoot = null; svgGroups = {}; floorTile = null; marker = null; trailLine = null; exLayer = null;
+
+  map = L.map("map", {
+    crs: makeCRS(m), minZoom: (m.minZoom ?? 1) - (m.tilePath ? 0 : 1.5), maxZoom: m.maxZoom ?? 6,
+    zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, attributionControl: true,
+  });
+  map.attributionControl.setPrefix(false);
+  map.attributionControl.addAttribution('地图: <a href="https://tarkov.dev" target="_blank">tarkov.dev</a>');
+  const bounds = boundsOf(m.bounds);
+  map.fitBounds(bounds);
+  if (OVERLAY) {
+    const z = Number(localStorage.getItem("ovZoom_" + key));
+    map.setZoom(z || map.getZoom() + 1.5, { animate: false });
+    map.on("zoomend", () => localStorage.setItem("ovZoom_" + key, map.getZoom()));
+  }
+  fillFloorSelect(m);
+  state.floor = "auto";
+
+  if (m.tilePath) {
+    L.tileLayer(asset(m.tilePath), { tileSize: m.tileSize || 256, bounds, minZoom: m.minZoom ?? 1, maxZoom: m.maxZoom ?? 6 }).addTo(map);
+  }
+  if (m.svgPath) {
+    try {
+      const res = await fetch(asset(m.svgPath));
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const inner = sanitizeSvg(await res.text());
+      if (token !== loadToken) return;
+      const outer = document.createElementNS(SVGNS, "svg");
+      outer.setAttribute("xmlns", SVGNS);
+      outer.setAttribute("viewBox", inner.getAttribute("viewBox"));
+      outer.appendChild(document.importNode(inner, true));
+      const groups = [...outer.children[0].children].filter((c) => c.nodeName === "g" && c.id);
+      for (const g of groups) {
+        svgGroups[g.id] = g;
+        const isBase = g.id === m.svgLayer || g.dataset.keepWithGroup === m.svgLayer;
+        g.dataset.base = isBase ? "1" : "";
+        g.style.display = isBase ? "" : "none";
+      }
+      svgRoot = outer;
+      L.svgOverlay(outer, m.svgBounds ? boundsOf(m.svgBounds) : bounds, { interactive: false }).addTo(map);
+    } catch (e) {
+      showMapMsg("地图图片加载失败（" + e.message + "）。检查网络，或用 start.bat 启动以走本地缓存。");
+    }
+  }
+  if (token !== loadToken) return;
+  drawExtracts();
+  drawTasks();
+  renderTaskList();
+  map.on("click", (e) => onMapClick(e, false));
+  map.on("contextmenu", (e) => onMapClick(e, true));   // 右键直接加路径点
+  drawWaypoints(); renderWpList(); renderNavSelect(); updateNav();
+  // 同一张地图上有旧位置就重画
+  if (state.last && state.last.mapKey === key) {
+    drawPlayer(state.last, false);
+    if (OVERLAY) map.panTo(toLatLng(state.last.x, state.last.z), { animate: false });
+  }
+  applyFloor();
+  renderHud();
+  if (window.drawTeam) drawTeam();
+}
+
+function showMapMsg(text) {
+  const d = document.createElement("div");
+  d.className = "map-msg"; d.textContent = text;
+  $("map").appendChild(d);
+}
+
+/* ---------- 楼层 ---------- */
+function inRect(x, z, r) {
+  const minX = Math.min(r[0][0], r[1][0]), maxX = Math.max(r[0][0], r[1][0]);
+  const minZ = Math.min(r[0][1], r[1][1]), maxZ = Math.max(r[0][1], r[1][1]);
+  return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+}
+function autoFloorIndex(m, p) {
+  if (!p) return -1;
+  const layers = m.layers || [];
+  for (let i = 0; i < layers.length; i++) {
+    for (const ext of layers[i].extents || []) {
+      if (p.y >= ext.height[0] && p.y < ext.height[1]) {
+        if (!ext.bounds || ext.bounds.some((b) => inRect(p.x, p.z, b))) return i;
+      }
+    }
+  }
+  return -1;
+}
+function applyFloor() {
+  if (!map) return;
+  const m = MAPS[state.mapKey];
+  let idx = state.floor === "auto" ? autoFloorIndex(m, state.last && state.last.mapKey === state.mapKey ? state.last : null)
+          : state.floor === "main" ? -1 : Number(state.floor);
+  const layer = idx >= 0 ? m.layers[idx] : null;
+  for (const [id, g] of Object.entries(svgGroups)) {
+    const isBase = g.dataset.base === "1";
+    g.style.display = isBase || (layer && layer.svgLayer === id) ? "" : "none";
+    g.classList.toggle("base-dim", isBase && !!layer);
+  }
+  if (floorTile) { map.removeLayer(floorTile); floorTile = null; }
+  if (layer && layer.tilePath) {
+    floorTile = L.tileLayer(asset(layer.tilePath), { tileSize: m.tileSize || 256, bounds: boundsOf(m.bounds),
+      minZoom: m.minZoom ?? 1, maxZoom: m.maxZoom ?? 6 }).addTo(map);
+  }
+  if (state.floor === "auto") {
+    $("floorSel").options[0].text = "楼层：按高度自动" + (layer ? "（" + layer.name + "）" : "");
+  }
+}
+
+/* ---------- 撤离点 ---------- */
+function visiblePoints() {
+  const data = EXTRACTS[state.mapKey];
+  if (!data) return [];
+  const pts = [];
+  if ($("showEx").checked) {
+    for (const e of data.extracts) {
+      if (state.faction === "all" || e.f === state.faction || e.f === "shared") pts.push({ ...e, kind: e.f });
+    }
+  }
+  if ($("showTr").checked) for (const t of data.transits) pts.push({ ...t, kind: "transit" });
+  // 选“全部”时，同名同位置的 PMC/Scav 点合并成一个
+  if (state.faction === "all") {
+    const seen = new Map();
+    for (const p of pts) {
+      const k = p.zh + "|" + Math.round(p.x / 5) + "|" + Math.round(p.z / 5);
+      if (seen.has(k)) { const q = seen.get(k); if (q.kind !== p.kind && q.kind !== "transit") q.kind = "shared"; }
+      else seen.set(k, p);
+    }
+    return [...seen.values()];
+  }
+  return pts;
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function labelOf(p) {
+  let s = p.zh;
+  if (p.kind === "scav" && state.faction === "all") s += "（Scav）";
+  if (p.paid) s += "（需付费/物品）";
+  return s;
+}
+function drawExtracts() {
+  if (!map) return;
+  if (exLayer) map.removeLayer(exLayer);
+  exLayer = L.layerGroup().addTo(map);
+  const showLabels = $("showLabels").checked;
+  for (const p of visiblePoints()) {
+    const color = FACTION_COLOR[p.kind] || "#ccc";
+    if (p.o && p.o.length >= 3) {
+      L.polygon(p.o.map(([x, z]) => toLatLng(x, z)), { color, weight: 1.5, opacity: .9, fillColor: color, fillOpacity: .18, interactive: false }).addTo(exLayer);
+    }
+    const cm = L.circleMarker(toLatLng(p.x, p.z), { radius: 6, color: "#111", weight: 2, fillColor: color, fillOpacity: 1 }).addTo(exLayer);
+    const tip = `<span class="lbl-in">${esc(labelOf(p))}` + (p.en && p.en !== p.zh ? `<br><span style="color:#999">${esc(p.en)}</span>` : "") + "</span>";
+    if (showLabels) cm.bindTooltip(`<span class="lbl-in">${esc(labelOf(p))}</span>`, { permanent: true, direction: "top", offset: [0, -6], className: "ex-label" });
+    else cm.bindTooltip(tip, { direction: "top", offset: [0, -6], className: "ex-label" });
+  }
+  drawPOIs(showLabels);
+  renderNear();
+}
+// 上锁的门 / 电闸 / BTR 停靠站
+const POI_ICONS = {
+  lock: `<svg width="18" height="18" viewBox="-9 -9 18 18"><rect x="-7.5" y="-7.5" width="15" height="15" rx="3" fill="#2a2414" stroke="#d6b25e" stroke-width="1.8"/><circle cy="-1.5" r="2.4" fill="#d6b25e"/><path d="M-1.3 0 L1.3 0 L1.8 4.5 L-1.8 4.5 Z" fill="#d6b25e"/></svg>`,
+  switch: `<svg width="20" height="20" viewBox="-10 -10 20 20"><circle r="8.5" fill="#2b2608" stroke="#f2d14b" stroke-width="1.8"/><path d="M1.5 -6 L-4 1 L-0.5 1 L-1.5 6 L4 -1 L0.5 -1 Z" fill="#f2d14b"/></svg>`,
+  btr: `<svg width="30" height="16" viewBox="-15 -8 30 16"><rect x="-14" y="-7" width="28" height="14" rx="4" fill="#141c30" stroke="#9fb7ff" stroke-width="1.6"/><text y="3.6" text-anchor="middle" font-size="9" font-weight="700" fill="#9fb7ff" font-family="Consolas,monospace">BTR</text></svg>`,
+};
+function poiMarker(kind, x, z, size, label, tip, showLabels, cls) {
+  const icon = L.divIcon({ className: "poi-icon", iconSize: size, iconAnchor: [size[0] / 2, size[1] / 2], html: POI_ICONS[kind] });
+  const mk = L.marker(toLatLng(x, z), { icon, zIndexOffset: 100 }).addTo(exLayer);
+  if (showLabels && label) mk.bindTooltip(`<span class="lbl-in">${esc(label)}</span>`, { permanent: true, direction: "right", offset: [size[0] / 2, 0], className: "ex-label " + cls });
+  else mk.bindTooltip(`<span class="lbl-in">${tip}</span>`, { direction: "right", offset: [size[0] / 2, 0], className: "ex-label " + cls });
+}
+// 地名（区域名称），画在最底层，不挡点击
+const PLACES = window.TARKOV_PLACES || {};
+function drawPlaces() {
+  if (!$("showPlaces").checked) return;
+  for (const p of PLACES[geo(state.mapKey)] || []) {
+    const rot = p.rot || 0;
+    const scale = (p.size || 100) / 100;
+    // 没有倾斜的地名在旋转模式下反向转回来保持正着读；沿街道方向倾斜的街名跟着地图转
+    const tf = rot ? `rotate(${rot}deg)` : "rotate(var(--counter, 0deg))";
+    const icon = L.divIcon({ className: "place-icon", iconSize: [0, 0], iconAnchor: [0, 0],
+      html: `<div class="place" style="font-size:${(12.5 * scale).toFixed(1)}px;transform:translate(-50%,-50%) ${tf}" title="${esc(p.en)}">${esc(p.zh)}</div>` });
+    L.marker(toLatLng(p.x, p.z), { icon, interactive: false, zIndexOffset: -1000 }).addTo(exLayer);
+  }
+}
+function drawPOIs(showLabels) {
+  drawPlaces();
+  const data = EXTRACTS[state.mapKey];
+  if (!data) return;
+  if ($("showLocks").checked) {
+    for (const l of data.locks || []) {
+      const what = l.t === "trunk" ? "上锁的后备箱" : "上锁的门";
+      const tip = `${esc(l.key || "未知钥匙")}<br><span style="color:#bbb">${what}${l.power ? " · 需要先通电" : ""}</span>`;
+      poiMarker("lock", l.x, l.z, [18, 18], (l.short || l.key) + (l.power ? " ⚡" : ""), tip, showLabels, "lock-label");
+    }
+  }
+  if ($("showSwitches").checked) {
+    for (const s of data.switches || []) poiMarker("switch", s.x, s.z, [20, 20], s.n, esc(s.n) + "<br><span style='color:#bbb'>电闸 / 开关</span>", showLabels, "switch-label");
+  }
+  if ($("showBtr").checked) {
+    for (const b of data.btr || []) poiMarker("btr", b.x, b.z, [30, 16], b.n, esc(b.n) + "<br><span style='color:#bbb'>BTR 停靠站</span>", showLabels, "btr-label");
+  }
+}
+function relDir(p, tx, tz) {
+  if (!p.qw && !p.qx && !p.qy && !p.qz) return "";
+  const fx = 2 * (p.qx * p.qz + p.qw * p.qy), fz = 1 - 2 * (p.qx * p.qx + p.qy * p.qy);
+  const dx = tx - p.x, dz = tz - p.z;
+  // Unity: x 右、z 前；右方向 = (fz, -fx)
+  const a = Math.atan2(dx * fz - dz * fx, dx * fx + dz * fz) * 180 / Math.PI;
+  const abs = Math.abs(a), side = a > 0 ? "右" : "左";
+  if (abs < 22.5) return "前方";
+  if (abs < 67.5) return side + "前";
+  if (abs < 112.5) return side + "侧";
+  if (abs < 157.5) return side + "后";
+  return "后方";
+}
+function renderNear() {
+  const box = $("nearList");
+  const p = state.last;
+  if (!p || p.mapKey !== state.mapKey) { box.innerHTML = '<span class="hint">有位置后显示</span>'; return; }
+  const pts = visiblePoints().map((e) => ({ e, d: Math.hypot(e.x - p.x, e.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 4);
+  if (!pts.length) { box.innerHTML = '<span class="hint">这张图没有撤离点数据</span>'; return; }
+  box.innerHTML = "";
+  for (const { e, d } of pts) {
+    const row = document.createElement("div");
+    row.innerHTML = `<span class="sw"></span><span class="nm"></span><span class="d"></span><span class="dir"></span>`;
+    row.children[0].style.background = FACTION_COLOR[e.kind];
+    row.children[1].textContent = labelOf(e);
+    row.children[1].title = labelOf(e);
+    row.children[2].textContent = Math.round(d) + "m";
+    row.children[3].textContent = relDir(p, e.x, e.z);
+    box.appendChild(row);
+  }
+  renderHud();
+}
+// 覆盖模式顶部的小字：地图名 + 最近两个撤离点
+function renderHud() {
+  if (!OVERLAY) return;
+  const hud = $("hud");
+  hud.innerHTML = "";
+  const title = document.createElement("div");
+  title.className = "t";
+  const p = state.last;
+  const onMap = p && p.mapKey === state.mapKey;
+  let age = "";
+  if (onMap && p.time) {
+    const s = Math.round((Date.now() - p.time) / 1000);
+    age = s < 60 ? `  ${s}秒前` : s < 3600 ? `  ${Math.round(s / 60)}分钟前` : "";
+  }
+  title.textContent = (NAMES[state.mapKey] || state.mapKey).split(" ")[0] + age;
+  hud.appendChild(title);
+  if (!onMap) {
+    const d = document.createElement("div");
+    d.textContent = (location.protocol.startsWith("http") || shotDir) ? "按截图键 (PrtSc) 定位" : "点 ⚙ 选择截图文件夹";
+    hud.appendChild(d);
+    return;
+  }
+  const pts = visiblePoints().map((e) => ({ e, d: Math.hypot(e.x - p.x, e.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 2);
+  for (const { e, d } of pts) {
+    const row = document.createElement("div");
+    row.className = "row2";
+    row.innerHTML = `<span class="sw"></span><span class="nm"></span><span class="d"></span><span class="dir"></span>`;
+    row.children[0].style.background = FACTION_COLOR[e.kind];
+    row.children[1].textContent = labelOf(e);
+    row.children[2].textContent = Math.round(d) + "m";
+    row.children[3].textContent = relDir(p, e.x, e.z);
+    hud.appendChild(row);
+  }
+}
+
+/* ---------- 任务 ---------- */
+const TASKS = window.TARKOV_TASKS || [];
+const TASK_BY_ID = new Map(TASKS.map((t) => [t.id, t]));
+const TASK_COLOR = "#ff7eb6";
+// 同一套坐标的地图变体（夜间工厂 = 工厂，等等）
+const GEO = { "night-factory": "factory", "ground-zero-21": "ground-zero", "the-lab-dark": "the-lab" };
+const geo = (k) => GEO[k] || k;
+const tasksState = { ids: new Set(), show: true };
+let taskLayer = null;
+
+const taskOnMap = (t, key) => t.obj.some((o) => o.zones.some((z) => geo(z.m) === geo(key)) || o.locs.some((l) => geo(l.m) === geo(key)));
+
+function renderTaskList() {
+  const box = $("taskList");
+  const q = $("taskSearch").value.trim().toLowerCase();
+  const onlyMap = $("taskOnlyMap").checked;
+  let list = TASKS.filter((t) => t.obj.length);
+  if (onlyMap) list = list.filter((t) => taskOnMap(t, state.mapKey));
+  if (q) list = list.filter((t) => (t.n + " " + t.en + " " + t.trader + " " + t.obj.map((o) => o.d).join(" ")).toLowerCase().includes(q));
+  // 已选的排在前面
+  list.sort((a, b) => (tasksState.ids.has(b.id) - tasksState.ids.has(a.id)) || a.lvl - b.lvl);
+  box.innerHTML = "";
+  if (!list.length) { box.innerHTML = '<div class="empty">没有符合条件的任务</div>'; }
+  for (const t of list.slice(0, 200)) {
+    const lab = document.createElement("label");
+    const sel = tasksState.ids.has(t.id);
+    lab.className = sel ? "sel" : "";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = sel;
+    cb.onchange = () => { cb.checked ? tasksState.ids.add(t.id) : tasksState.ids.delete(t.id); saveTasks(); renderTaskList(); drawTasks(); };
+    const txt = document.createElement("span");
+    txt.innerHTML = '<span class="tn"></span><span class="tm"></span>';
+    txt.children[0].textContent = t.n || t.en;
+    const otherMaps = t.maps.filter((m) => geo(m) !== geo(state.mapKey) && NAMES[m]).map((m) => NAMES[m].split(" ")[0]);
+    txt.children[1].textContent = `${t.trader} · ${t.lvl ? "Lv." + t.lvl : "无等级要求"}${t.kappa ? " · Kappa" : ""}` +
+      (t.faction && t.faction !== "Any" ? " · 仅" + t.faction : "") +
+      (otherMaps.length && !onlyMap ? " · " + [...new Set(otherMaps)].join("/") : "");
+    txt.title = t.en;
+    lab.append(cb, txt);
+    box.appendChild(lab);
+  }
+  const n = tasksState.ids.size;
+  const here = [...tasksState.ids].filter((id) => TASK_BY_ID.has(id) && taskOnMap(TASK_BY_ID.get(id), state.mapKey)).length;
+  $("taskCount").textContent = n ? `已选 ${n} 个任务，${here} 个在这张图` : "未选任务";
+}
+
+function drawTasks() {
+  if (!map) return;
+  if (taskLayer) map.removeLayer(taskLayer);
+  taskLayer = L.layerGroup().addTo(map);
+  renderNavSelect(); updateNav();   // 导航目标和箭头跟着任务选择变
+  if (!tasksState.show) return;
+  const showLabels = $("showLabels").checked;
+  const key = geo(state.mapKey);
+  for (const id of tasksState.ids) {
+    const t = TASK_BY_ID.get(id);
+    if (!t) continue;
+    const name = t.n || t.en;
+    for (const o of t.obj) {
+      const oi = t.obj.indexOf(o);
+      const go = () => setTarget({ type: "task", id, oi });   // 点任务点 = 导航过去
+      const desc = esc(name) + "<br><span style='color:#bbb'>" + esc((o.opt ? "（可选）" : "") + o.d) + "</span>";
+      for (const z of o.zones) {
+        if (geo(z.m) !== key) continue;
+        if (z.o && z.o.length >= 3) {
+          L.polygon(z.o.map(([x, zz]) => toLatLng(x, zz)), { color: TASK_COLOR, weight: 1.5, dashArray: "4 3", fillColor: TASK_COLOR, fillOpacity: .15, interactive: false }).addTo(taskLayer);
+        }
+        const mk = L.circleMarker(toLatLng(z.x, z.z), { radius: 5, color: "#111", weight: 2, fillColor: TASK_COLOR, fillOpacity: 1 }).addTo(taskLayer).on("click", go);
+        if (showLabels) mk.bindTooltip(`<span class="lbl-in">${esc(name)}</span>`, { permanent: true, direction: "bottom", offset: [0, 6], className: "ex-label task-label" });
+        else mk.bindTooltip(`<span class="lbl-in">${desc}</span>`, { direction: "bottom", offset: [0, 6], className: "ex-label task-label" });
+      }
+      // 任务物品可能出现的位置：小点，不加常驻名字，免得太乱
+      for (const l of o.locs) {
+        if (geo(l.m) !== key) continue;
+        const itemDesc = esc(name) + "<br><span style='color:#bbb'>" + esc(o.item ? "任务物品：" + o.item : o.d) + "（可能位置）</span>";
+        l.pts.forEach(([x, zz], i) => {
+          const mk = L.circleMarker(toLatLng(x, zz), { radius: 4, color: TASK_COLOR, weight: 2, fillColor: "#111", fillOpacity: 1 }).addTo(taskLayer).on("click", go);
+          // 只给第一个点加常驻名字（显示物品名，小地图锁定后没法悬停查看）
+          if (showLabels && i === 0) mk.bindTooltip(`<span class="lbl-in">${esc(o.item || name)}</span>`, { permanent: true, direction: "bottom", offset: [0, 5], className: "ex-label task-label" });
+          else mk.bindTooltip(`<span class="lbl-in">${itemDesc}</span>`, { direction: "bottom", offset: [0, 5], className: "ex-label task-label" });
+        });
+      }
+    }
+  }
+}
+
+// 选中的任务存在本地服务里，主页面和小地图窗口共用；直接打开 html 文件时存在浏览器里
+const TASK_API = location.protocol.startsWith("http");
+let tasksLocalChange = 0;
+function saveTasks() {
+  tasksLocalChange = Date.now();
+  const data = { ids: [...tasksState.ids], show: tasksState.show };
+  localStorage.setItem("tasks", JSON.stringify(data));
+  if (TASK_API) fetch("/api/tasks", { method: "POST", headers: { "X-Tarkov-Map": "1", "Content-Type": "application/json" }, body: JSON.stringify(data) }).catch(() => {});
+}
+function applyTasks(data) {
+  if (Date.now() - tasksLocalChange < 3000) return;   // 刚在本窗口改过，别被旧数据覆盖
+  const ids = new Set((data && data.ids) || []);
+  const show = !data || data.show !== false;
+  const same = ids.size === tasksState.ids.size && [...ids].every((i) => tasksState.ids.has(i)) && show === tasksState.show;
+  if (same) return;
+  tasksState.ids = ids; tasksState.show = show;
+  $("taskShow").checked = show;
+  renderTaskList(); drawTasks();
+}
+function loadTasks() {
+  if (TASK_API) return fetch("/api/tasks").then((r) => r.json()).then(applyTasks).catch(() => {});
+  try { applyTasks(JSON.parse(localStorage.getItem("tasks"))); } catch {}
+}
+
+/* ---------- 路径点 / 导航 ---------- */
+const WP_COLOR = "#5ee0d0";
+const nav = { waypoints: {}, target: null, arrows: true };   // waypoints 按地图（同坐标的变体合并）存
+let wpLayer = null, navLayer = null, addingWp = false, navLocalChange = 0;
+const wpsHere = () => nav.waypoints[geo(state.mapKey)] || [];
+const playerHere = () => (state.last && state.last.mapKey === state.mapKey ? state.last : null);
+
+function saveNav() {
+  navLocalChange = Date.now();
+  localStorage.setItem("nav", JSON.stringify(nav));
+  if (TASK_API) fetch("/api/nav", { method: "POST", headers: { "X-Tarkov-Map": "1", "Content-Type": "application/json" }, body: JSON.stringify(nav) }).catch(() => {});
+}
+function applyNav(data) {
+  if (!data || Date.now() - navLocalChange < 3000) return;
+  const next = { waypoints: data.waypoints || {}, target: data.target || null, arrows: data.arrows !== false };
+  if (JSON.stringify(next) === JSON.stringify(nav)) return;
+  Object.assign(nav, next);
+  $("navArrows").checked = nav.arrows;
+  refreshNav();
+}
+function loadNav() {
+  if (TASK_API) return fetch("/api/nav").then((r) => r.json()).then(applyNav).catch(() => {});
+  try { applyNav(JSON.parse(localStorage.getItem("nav"))); } catch {}
+}
+function refreshNav() { drawWaypoints(); renderWpList(); renderNavSelect(); updateNav(); }
+function setTarget(t) { nav.target = t; saveNav(); renderWpList(); renderNavSelect(); updateNav(); }
+
+function addWaypoint(x, z) {
+  const key = geo(state.mapKey);
+  const list = nav.waypoints[key] || (nav.waypoints[key] = []);
+  const used = new Set(list.map((w) => w.n));
+  let i = 1; while (used.has("路径点 " + i)) i++;
+  const wp = { id: Math.random().toString(36).slice(2, 10), x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, n: "路径点 " + i };
+  list.push(wp);
+  nav.target = { type: "wp", id: wp.id };   // 新加的点直接开始导航
+  saveNav(); refreshNav();
+}
+function removeWaypoint(id) {
+  const key = geo(state.mapKey);
+  nav.waypoints[key] = wpsHere().filter((w) => w.id !== id);
+  if (nav.target && nav.target.type === "wp" && nav.target.id === id) nav.target = null;
+  saveNav(); refreshNav();
+}
+function renameWaypoint(id) {
+  const w = wpsHere().find((v) => v.id === id);
+  if (!w) return;
+  const n = prompt("路径点名字：", w.n);
+  if (n === null || !n.trim()) return;
+  w.n = n.trim().slice(0, 40);
+  saveNav(); refreshNav();
+}
+function setAdding(on) {
+  addingWp = on;
+  $("wpAdd").classList.toggle("on", on);
+  $("wpAdd").textContent = on ? "点地图放置路径点…（再点这里取消）" : "＋ 添加路径点（然后点地图）";
+  $("map").classList.toggle("adding", on);
+}
+function onMapClick(e, direct) {
+  if (!addingWp && !direct) return;
+  if (OVERLAY && ov.rotate) { alert("地图旋转时没法准确放点，请在主页面添加路径点。"); setAdding(false); return; }
+  addWaypoint(e.latlng.lng, e.latlng.lat);   // 地图坐标: lat = z, lng = x
+  setAdding(false);
+}
+
+function drawWaypoints() {
+  if (!map) return;
+  if (wpLayer) map.removeLayer(wpLayer);
+  wpLayer = L.layerGroup().addTo(map);
+  const showLabels = $("showLabels").checked;
+  for (const w of wpsHere()) {
+    const on = nav.target && nav.target.type === "wp" && nav.target.id === w.id;
+    const icon = L.divIcon({ className: "wp-icon", iconSize: [22, 22], iconAnchor: [11, 11],
+      html: `<svg width="22" height="22" viewBox="-11 -11 22 22"><path d="M0 -9 L9 0 L0 9 L-9 0 Z" fill="${on ? WP_COLOR : "#123"}" stroke="${WP_COLOR}" stroke-width="2.5"/></svg>` });
+    const mk = L.marker(toLatLng(w.x, w.z), { icon, zIndexOffset: 500 }).addTo(wpLayer);
+    mk.on("click", () => setTarget({ type: "wp", id: w.id }));
+    mk.bindTooltip(`<span class="lbl-in">${esc(w.n)}</span>`, { permanent: showLabels, direction: "top", offset: [0, -10], className: "ex-label wp-label" });
+  }
+}
+
+// 某个任务目标在这张图上的所有点
+function objectivePoints(o) {
+  const key = geo(state.mapKey), pts = [];
+  for (const z of o.zones) if (geo(z.m) === key) pts.push([z.x, z.z]);
+  for (const l of o.locs) if (geo(l.m) === key) for (const [x, zz] of l.pts) pts.push([x, zz]);
+  return pts;
+}
+const nearestOf = (pts, p) => (p ? pts.reduce((b, q) => (!b || Math.hypot(q[0] - p.x, q[1] - p.z) < Math.hypot(b[0] - p.x, b[1] - p.z) ? q : b), null) : pts[0]);
+const objLabel = (t, o) => (t.n || t.en) + "：" + (o.item || o.d);
+
+// 所有可以指向的目标：路径点 + 已选任务的每个目标（取离你最近的那个点）
+function arrowTargets(p) {
+  const out = [];
+  for (const w of wpsHere()) out.push({ x: w.x, z: w.z, name: w.n, color: WP_COLOR, ref: { type: "wp", id: w.id } });
+  if (tasksState.show) {
+    for (const id of tasksState.ids) {
+      const t = TASK_BY_ID.get(id);
+      if (!t) continue;
+      t.obj.forEach((o, oi) => {
+        const q = nearestOf(objectivePoints(o), p);
+        if (q) out.push({ x: q[0], z: q[1], name: objLabel(t, o), color: TASK_COLOR, ref: { type: "task", id, oi } });
+      });
+    }
+  }
+  return out;
+}
+function resolveTarget(p) {
+  const t = nav.target;
+  if (!t) return null;
+  if (t.type === "nearestTask") {
+    if (!p) return null;
+    const list = arrowTargets(p).filter((a) => a.ref.type === "task");
+    const best = list.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+    return best ? { ...best, name: "最近任务 · " + best.name } : null;
+  }
+  if (t.type === "wp") {
+    const w = wpsHere().find((v) => v.id === t.id);
+    return w ? { x: w.x, z: w.z, name: w.n, color: WP_COLOR } : null;
+  }
+  const task = TASK_BY_ID.get(t.id), o = task && task.obj[t.oi];
+  if (!o) return null;
+  const q = nearestOf(objectivePoints(o), p);
+  return q ? { x: q[0], z: q[1], name: objLabel(task, o), color: TASK_COLOR } : null;
+}
+const sameRef = (a, b) => a && b && a.type === b.type && a.id === b.id && (a.oi || 0) === (b.oi || 0);
+
+function updateNav() {
+  if (!map) return;
+  if (navLayer) map.removeLayer(navLayer);
+  navLayer = L.layerGroup().addTo(map);
+  const p = playerHere();
+  const tgt = resolveTarget(p);
+  const hud = $("navHud");
+  if (tgt) {
+    L.marker(toLatLng(tgt.x, tgt.z), { icon: L.divIcon({ className: "target-icon", iconSize: [34, 34], iconAnchor: [17, 17], html: '<div class="ring"></div>' }), interactive: false, zIndexOffset: 400 }).addTo(navLayer);
+    if (p) L.polyline([toLatLng(p.x, p.z), toLatLng(tgt.x, tgt.z)], { color: WP_COLOR, weight: 2.5, opacity: .85, dashArray: "6 6", interactive: false }).addTo(navLayer);
+  }
+  // 角色周围的一圈小箭头
+  if (p && nav.arrows) {
+    const p0 = map.project(toLatLng(p.x, p.z), 0);
+    const items = arrowTargets(p).map((a) => ({ ...a, d: Math.hypot(a.x - p.x, a.z - p.z) }))
+      .filter((a) => a.d > 6).sort((a, b) => a.d - b.d).slice(0, 12);
+    if (items.length) {
+      const parts = items.map((a) => {
+        const q = map.project(toLatLng(a.x, a.z), 0);
+        const ang = Math.atan2(q.y - p0.y, q.x - p0.x) * 180 / Math.PI;
+        const big = sameRef(a.ref, nav.target) || (tgt && a.x === tgt.x && a.z === tgt.z);
+        const path = big ? "M40 0 L27 -8 L30 0 L27 8 Z" : "M34 0 L25 -5 L25 5 Z";
+        return `<g transform="rotate(${ang.toFixed(1)})"><path d="${path}" fill="${a.color}" stroke="#111" stroke-width="1.2" opacity="${big ? 1 : .85}"/></g>`;
+      }).join("");
+      L.marker(toLatLng(p.x, p.z), { icon: L.divIcon({ className: "ring-icon", iconSize: [0, 0], iconAnchor: [0, 0],
+        html: `<svg width="1" height="1" style="position:absolute;left:0;top:0">${parts}</svg>` }), interactive: false, zIndexOffset: 900 }).addTo(navLayer);
+    }
+  }
+  // 导航提示条：箭头方向相对于角色朝向（没有朝向时按屏幕方向）
+  if (!tgt) { hud.classList.remove("show"); return; }
+  hud.classList.add("show");
+  $("navName").textContent = tgt.name.length > 26 ? tgt.name.slice(0, 25) + "…" : tgt.name;
+  if (!p) { $("navDist").textContent = "等截图定位"; $("navArrow").style.transform = ""; return; }
+  $("navDist").textContent = Math.round(Math.hypot(tgt.x - p.x, tgt.z - p.z)) + "m";
+  let ang;
+  if (p.qw || p.qx || p.qy || p.qz) {
+    const fx = 2 * (p.qx * p.qz + p.qw * p.qy), fz = 1 - 2 * (p.qx * p.qx + p.qy * p.qy);
+    const dx = tgt.x - p.x, dz = tgt.z - p.z;
+    ang = Math.atan2(dx * fz - dz * fx, dx * fx + dz * fz) * 180 / Math.PI;   // 0 = 正前方，正数 = 右边
+  } else {
+    const a = map.project(toLatLng(p.x, p.z), 0), b = map.project(toLatLng(tgt.x, tgt.z), 0);
+    ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI + 90 + (OVERLAY && ov.rotate ? mapRot : 0);
+  }
+  $("navArrow").style.transform = `rotate(${ang.toFixed(1)}deg)`;
+}
+
+function renderWpList() {
+  const box = $("wpList");
+  box.innerHTML = "";
+  const p = playerHere();
+  const list = wpsHere();
+  if (!list.length) { box.innerHTML = '<span class="hint">这张图还没有路径点</span>'; return; }
+  for (const w of list) {
+    const row = document.createElement("div");
+    const on = nav.target && nav.target.type === "wp" && nav.target.id === w.id;
+    row.className = "wp" + (on ? " on" : "");
+    row.innerHTML = `<span class="sw" style="background:${WP_COLOR};border-radius:2px;transform:rotate(45deg)"></span><span class="nm" title="双击改名"></span><span class="d"></span><button></button><button title="删除">×</button>`;
+    row.children[1].textContent = w.n;
+    row.children[1].ondblclick = () => renameWaypoint(w.id);
+    row.children[2].textContent = p ? Math.round(Math.hypot(w.x - p.x, w.z - p.z)) + "m" : "";
+    row.children[3].textContent = on ? "停止" : "导航";
+    row.children[3].onclick = () => setTarget(on ? null : { type: "wp", id: w.id });
+    row.children[4].onclick = () => removeWaypoint(w.id);
+    box.appendChild(row);
+  }
+}
+function renderNavSelect() {
+  const sel = $("navSel");
+  sel.innerHTML = "";
+  sel.add(new Option("不导航", ""));
+  sel.add(new Option("最近的任务目标（已选任务）", "nearestTask"));
+  for (const w of wpsHere()) sel.add(new Option("◆ " + w.n, "wp:" + w.id));
+  for (const id of tasksState.ids) {
+    const t = TASK_BY_ID.get(id);
+    if (!t) continue;
+    t.obj.forEach((o, oi) => { if (objectivePoints(o).length) sel.add(new Option("● " + objLabel(t, o), `task:${id}:${oi}`)); });
+  }
+  const t = nav.target;
+  const v = !t ? "" : t.type === "nearestTask" ? "nearestTask" : t.type === "wp" ? "wp:" + t.id : `task:${t.id}:${t.oi}`;
+  sel.value = [...sel.options].some((o) => o.value === v) ? v : "";
+}
+
+/* ---------- 玩家标记 ---------- */
+function headingDeg(p) {
+  // Unity 四元数旋转 (0,0,1) 得到前方向量
+  const fx = 2 * (p.qx * p.qz + p.qw * p.qy);
+  const fz = 1 - 2 * (p.qx * p.qx + p.qy * p.qy);
+  const a = map.project(toLatLng(p.x, p.z), 0);
+  const b = map.project(toLatLng(p.x + fx, p.z + fz), 0);
+  return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+}
+// 自己的颜色：默认金色；在“队友共享位置”里选了颜色就用那个（队友看到的也是这个颜色）
+let myColor = "#d6b25e", myStale = false;
+window.setMyColor = (c) => {
+  c = c || "#d6b25e";
+  if (c === myColor) return;
+  myColor = c;
+  if (marker && state.last) marker.setIcon(playerIcon(headingDeg(state.last), myStale));
+  if (trailLine) trailLine.setStyle({ color: myColor });
+};
+function playerIcon(deg, stale) {
+  return L.divIcon({
+    className: "player-icon" + (stale ? " stale" : ""), iconSize: [44, 44], iconAnchor: [22, 22],
+    html: `<div class="wrap"><svg width="44" height="44" viewBox="-22 -22 44 44" style="transform:rotate(${deg}deg)">
+      <path d="M -6 -16 L 20 0 L -6 16 Z" fill="${myColor}" fill-opacity=".28"/>
+      <circle r="7" fill="${myColor}" stroke="#111" stroke-width="2"/>
+      <path d="M 9 -5 L 17 0 L 9 5 Z" fill="${myColor}" stroke="#111" stroke-width="1.2"/></svg></div>`,
+  });
+}
+function drawPlayer(p, isNew) {
+  const ll = toLatLng(p.x, p.z);
+  myStale = !isNew;
+  const icon = playerIcon(headingDeg(p), myStale);
+  if (marker) marker.setLatLng(ll).setIcon(icon);
+  else marker = L.marker(ll, { icon, interactive: false, zIndexOffset: 1000 }).addTo(map);
+  if (trailLine) { map.removeLayer(trailLine); trailLine = null; }
+  if ($("trail").checked && state.trail.length > 1) {
+    trailLine = L.polyline(state.trail.map((t) => toLatLng(t.x, t.z)),
+      { color: myColor, weight: 2, opacity: .6, dashArray: "4 6", interactive: false }).addTo(map);
+  }
+  if (isNew && $("follow").checked) map.panTo(ll, { animate: !(OVERLAY && ov.rotate) });
+  applyRotation();
+}
+
+function setPosition(p, isNew) {
+  p.mapKey = state.mapKey;
+  state.last = p;
+  if (isNew) {
+    state.trail.push({ x: p.x, z: p.z });
+    if (state.trail.length > 500) state.trail.shift();
+  }
+  drawPlayer(p, isNew);
+  applyFloor();
+  renderPos();
+  renderNear();
+  updateNav();
+  renderWpList();
+  if (isNew && window.teamOnPosition) teamOnPosition(p);   // 发给队友
+}
+function renderPos() {
+  const p = state.last;
+  if (!p) return;
+  const age = p.time ? Math.round((Date.now() - p.time) / 1000) : null;
+  const ageText = age == null ? "" : age < 60 ? age + " 秒前" : age < 3600 ? Math.round(age / 60) + " 分钟前" : "很久以前";
+  $("posBox").textContent = `X ${p.x.toFixed(1)}   Z ${p.z.toFixed(1)}\n高度 ${p.y.toFixed(1)}\n${ageText}`;
+}
+setInterval(() => { renderPos(); if (OVERLAY) renderHud(); }, 1000);
+
+/* ---------- 解析截图文件名 ---------- */
+// 例: 2024-11-29[16-52]_-123.45, 2.34, 56.78_0.00000, 0.70711, 0.00000, 0.70711_12.34 (0).png
+const NUM = "(-?\\d+(?:\\.\\d+)?)";
+const RE_SHOT = new RegExp(`_${NUM},\\s*${NUM},\\s*${NUM}_${NUM},\\s*${NUM},\\s*${NUM},\\s*${NUM}`);
+function parseShotName(name) {
+  const m = RE_SHOT.exec(name);
+  if (!m) return null;
+  const v = m.slice(1, 8).map(Number);
+  return { x: v[0], y: v[1], z: v[2], qx: v[3], qy: v[4], qz: v[5], qw: v[6], name };
+}
+function parseManual(text) {
+  const p = parseShotName(text);
+  if (p) return p;
+  const nums = text.match(/-?\d+(?:\.\d+)?/g);
+  if (nums && nums.length >= 3) return { x: +nums[0], y: +nums[1], z: +nums[2], qx: 0, qy: 0, qz: 0, qw: 1, name: "manual" };
+  return null;
+}
+
+/* ---------- 文件夹句柄持久化 (IndexedDB) ---------- */
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("tarkov-shot-map", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("handles");
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function saveHandle(k, h) {
+  const db = await idb();
+  return new Promise((res) => { const tx = db.transaction("handles", "readwrite"); tx.objectStore("handles").put(h, k); tx.oncomplete = res; });
+}
+async function loadHandle(k) {
+  const db = await idb();
+  return new Promise((res) => { const r = db.transaction("handles").objectStore("handles").get(k); r.onsuccess = () => res(r.result); r.onerror = () => res(null); });
+}
+
+function setStatus(which, cls, text) {
+  $(which + "Dot").className = "dot " + cls;
+  $(which + "Status").textContent = text;
+}
+
+/* ---------- 监视截图文件夹 ---------- */
+let shotDir = null, shotSeen = new Set(), shotTimer = null, shotBusy = false;
+const pendingDel = new Map();   // 文件名 -> 发现时间；等几秒、游戏写完文件后再删
+let deletedCount = 0;
+const autoDelete = () => $("autoDel").checked;
+
+// 只删除文件名里带坐标的塔科夫定位截图，其他文件一律不碰
+async function flushDeletes() {
+  if (!shotDir || !pendingDel.size) return;
+  for (const [name, info] of [...pendingDel]) {
+    if (Date.now() - info.t < 2500) continue;
+    try {
+      await shotDir.removeEntry(name);
+      pendingDel.delete(name);
+      deletedCount++;
+    } catch (e) {
+      if (e.name === "NotFoundError" || ++info.tries > 10) pendingDel.delete(name);
+    }
+  }
+}
+
+async function scanShots(first) {
+  if (!shotDir || shotBusy) return;
+  shotBusy = true;
+  try {
+    await flushDeletes();
+    let newest = null;
+    for await (const [name, h] of shotDir.entries()) {
+      if (h.kind !== "file" || shotSeen.has(name)) continue;
+      shotSeen.add(name);
+      const p = parseShotName(name);
+      if (!p) continue;
+      if (!first && autoDelete()) pendingDel.set(name, { t: Date.now(), tries: 0 });
+      const f = await h.getFile();
+      p.time = f.lastModified;
+      if (!newest || p.time > newest.time) newest = p;
+    }
+    if (newest) {
+      const fresh = Date.now() - newest.time < 10 * 60 * 1000;
+      setPosition(newest, !first || fresh);
+      setStatus("shot", "ok", first ? "已连接，等待新截图" : "已更新位置" + (deletedCount ? `（已自动删除 ${deletedCount} 张）` : ""));
+    } else if (first) {
+      setStatus("shot", "ok", "已连接，等待新截图");
+    }
+  } catch (e) {
+    setStatus("shot", "bad", "读取失败：" + e.message);
+  } finally { shotBusy = false; }
+}
+
+async function useShotDir(handle, fromUser) {
+  // 开了自动删除就需要“修改”权限，否则只要读取权限
+  const mode = autoDelete() ? "readwrite" : "read";
+  const perm = await handle.queryPermission({ mode });
+  if (perm !== "granted") {
+    if (!fromUser) { showResume("shot", handle); return; }
+    if (await handle.requestPermission({ mode }) !== "granted") {
+      if (mode === "readwrite" && await handle.requestPermission({ mode: "read" }) === "granted") {
+        $("autoDel").checked = false; localStorage.setItem("autoDel", "0");
+        alert("没有拿到修改权限，已关闭自动删除，只读取位置。");
+      } else { setStatus("shot", "bad", "没有读取权限"); return; }
+    }
+  }
+  shotDir = handle; shotSeen = new Set();
+  await saveHandle("shots", handle);
+  $("pickShots").textContent = "截图文件夹：" + handle.name;
+  await scanShots(true);
+  clearInterval(shotTimer);
+  shotTimer = setInterval(() => scanShots(false), 1000);
+}
+
+/* ---------- 监视日志文件夹（自动识别地图） ---------- */
+let logDir = null, logTimer = null, lastLocation = null, lastLogFile = null;
+
+async function newestEntry(dir, test, kind) {
+  let best = null;
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === kind && test(name) && (!best || name > best.name)) best = { name, h };
+  }
+  return best;
+}
+async function scanLogs() {
+  if (!logDir) return;
+  try {
+    // 允许直接选 Logs 或选某个 log_xxx 子文件夹
+    let dir = logDir;
+    const sub = await newestEntry(logDir, (n) => /^log_/i.test(n), "directory");
+    if (sub) dir = sub.h;
+    const file = await newestEntry(dir, (n) => /application.*\.log$/i.test(n), "file");
+    if (!file) { setStatus("log", "warn", "没找到 application 日志"); return; }
+    const f = await file.h.getFile();
+    const text = await f.slice(Math.max(0, f.size - 4 * 1024 * 1024)).text();
+    const all = [...text.matchAll(/Location:\s*([A-Za-z0-9_]+)/g)];
+    if (!all.length) { setStatus("log", "ok", "已连接，等待进入战局"); return; }
+    const loc = all[all.length - 1][1];
+    const key = LOCATION_IDS[loc.toLowerCase()];
+    const tag = file.name + "#" + all.length;
+    if (tag !== lastLogFile) {
+      const isFirst = lastLogFile === null;
+      lastLogFile = tag;
+      if (key && MAPS[key] && key !== state.mapKey) {
+        setMap(key, true);                 // 换图（会清空轨迹）
+      } else if (!isFirst) {
+        state.trail = [];                  // 同一张图的新一局：只清轨迹
+        if (state.last) drawPlayer(state.last, false);
+      }
+      lastLocation = loc;
+    }
+    setStatus("log", "ok", "当前战局：" + (key ? NAMES[key] : loc + "（未知地图）"));
+  } catch (e) {
+    setStatus("log", "bad", "读取失败：" + e.message);
+  }
+}
+async function useLogDir(handle, fromUser) {
+  const perm = await handle.queryPermission({ mode: "read" });
+  if (perm !== "granted") {
+    if (!fromUser) { showResume("log", handle); return; }
+    if (await handle.requestPermission({ mode: "read" }) !== "granted") { setStatus("log", "bad", "没有读取权限"); return; }
+  }
+  logDir = handle; lastLocation = null; lastLogFile = null;
+  await saveHandle("logs", handle);
+  $("pickLogs").textContent = "日志文件夹：" + handle.name;
+  await scanLogs();
+  // 首次读到的是已有记录，不当作新战局
+  clearInterval(logTimer);
+  logTimer = setInterval(scanLogs, 4000);
+}
+
+function showResume(which, handle) {
+  const btn = $(which === "shot" ? "pickShots" : "pickLogs");
+  setStatus(which, "warn", "点上面的按钮恢复访问 " + handle.name);
+  btn.textContent = "恢复访问：" + handle.name;
+  btn.dataset.resume = "1";
+  btn._handle = handle;
+}
+
+async function pick(which) {
+  const btn = $(which === "shot" ? "pickShots" : "pickLogs");
+  const use = which === "shot" ? useShotDir : useLogDir;
+  if (!window.showDirectoryPicker) {
+    alert("当前浏览器不支持读取文件夹，请用 Chrome 或 Edge 打开。");
+    return;
+  }
+  try {
+    if (btn.dataset.resume && btn._handle) {
+      btn.dataset.resume = "";
+      return await use(btn._handle, true);
+    }
+    const mode = which === "shot" && autoDelete() ? "readwrite" : "read";
+    const h = await window.showDirectoryPicker({ id: which, mode, startIn: "documents" });
+    await use(h, true);
+  } catch (e) {
+    if (e.name !== "AbortError") setStatus(which, "bad", e.message);
+  }
+}
+
+/* ---------- 启动 ---------- */
+fillMapSelect();
+setMap(state.mapKey, true);
+$("pickShots").onclick = () => pick("shot");
+$("pickLogs").onclick = () => pick("log");
+$("clearTrail").onclick = () => { state.trail = state.last ? [{ x: state.last.x, z: state.last.z }] : []; if (state.last) drawPlayer(state.last, false); };
+$("trail").onchange = () => state.last && drawPlayer(state.last, false);
+function setFaction(f) {
+  state.faction = f;
+  localStorage.setItem("faction", f);
+  for (const b of $("factionSeg").children) b.classList.toggle("on", b.dataset.f === f);
+  drawExtracts();
+}
+for (const b of $("factionSeg").children) b.onclick = () => setFaction(b.dataset.f);
+for (const b of $("factionSeg").children) b.classList.toggle("on", b.dataset.f === state.faction);
+for (const id of ["showEx", "showTr", "showPlaces", "showLocks", "showSwitches", "showBtr", "showLabels"]) {
+  const saved = localStorage.getItem(id);
+  if (saved !== null) $(id).checked = saved === "1";
+  $(id).onchange = () => { localStorage.setItem(id, $(id).checked ? "1" : "0"); drawExtracts(); if (id === "showLabels") { drawTasks(); drawWaypoints(); } };
+}
+$("manualGo").onclick = () => {
+  const p = parseManual($("manual").value);
+  if (!p) { alert("没认出坐标。可以粘贴截图文件名，或者输入 x, y, z。"); return; }
+  p.time = Date.now();
+  setPosition(p, true);
+};
+$("manual").onkeydown = (e) => { if (e.key === "Enter") $("manualGo").click(); };
+
+/* ---------- 任务选择 ---------- */
+$("taskSearch").oninput = renderTaskList;
+$("taskOnlyMap").onchange = renderTaskList;
+$("taskClear").onclick = () => { tasksState.ids.clear(); saveTasks(); renderTaskList(); drawTasks(); };
+$("taskShow").onchange = () => { tasksState.show = $("taskShow").checked; saveTasks(); drawTasks(); };
+renderTaskList();
+loadTasks();
+setInterval(loadTasks, 2000);   // 另一个窗口改了选择时同步过来
+
+/* ---------- 路径点 / 导航 ---------- */
+$("wpAdd").onclick = () => setAdding(!addingWp);
+$("navSel").onchange = () => {
+  const v = $("navSel").value;
+  if (!v) setTarget(null);
+  else if (v === "nearestTask") setTarget({ type: "nearestTask" });
+  else if (v.startsWith("wp:")) setTarget({ type: "wp", id: v.slice(3) });
+  else { const [, id, oi] = v.split(":"); setTarget({ type: "task", id, oi: Number(oi) }); }
+  drawWaypoints();
+};
+$("navArrows").onchange = () => { nav.arrows = $("navArrows").checked; saveNav(); updateNav(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && addingWp) setAdding(false); });
+loadNav();
+setInterval(loadNav, 2000);
+
+/* ---------- 自动删除截图 ---------- */
+// 通过 start.bat / 启动器打开时由本地服务处理（移到回收站）；直接打开 html 文件时用浏览器的文件夹权限（永久删除）
+const SERVER_MODE = location.protocol.startsWith("http");
+const postJSON = (url, body) => fetch(url, { method: "POST", headers: { "X-Tarkov-Map": "1", "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+  .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "HTTP " + r.status); return d; });
+
+$("autoDel").checked = localStorage.getItem("autoDel") === "1";
+$("autoDel").onchange = async () => {
+  const box = $("autoDel");
+  if (SERVER_MODE) {
+    const where = $("permDel").checked ? "被永久删除（不进回收站，无法恢复）" : "被移到回收站";
+    if (box.checked && !confirm(`开启后，每张定位截图读到位置几秒后会${where}。\n\n只处理文件名里带坐标的游戏截图，其他文件不会动；开启前就有的截图也不会动。\n\n确定开启？`)) { box.checked = false; return; }
+    postJSON("/api/config", { autoDelete: box.checked }).catch((e) => alert(e.message));
+    box.blur();
+    return;
+  }
+  if (box.checked) {
+    const ok = confirm("开启后，每张定位截图读到位置几秒后就会被永久删除（不进回收站）。\n\n" +
+      "只删除文件名里带坐标的游戏截图，其他文件不会动。开启前就有的截图也不会删。\n\n确定开启？");
+    if (!ok) { box.checked = false; return; }
+    if (shotDir && await shotDir.requestPermission({ mode: "readwrite" }) !== "granted") {
+      box.checked = false;
+      alert("没有拿到修改权限，无法自动删除。");
+      return;
+    }
+  }
+  pendingDel.clear();
+  localStorage.setItem("autoDel", box.checked ? "1" : "0");
+};
+$("cleanOld").onclick = async () => {
+  if (SERVER_MODE) {
+    const { count } = await fetch("/api/shots/count").then((r) => r.json());
+    if (!count) { alert("文件夹里没有定位截图。"); return; }
+    const perm = $("permDel").checked;
+    const msg = perm
+      ? `将永久删除 ${count} 张定位截图（文件名里带坐标的游戏截图），不进回收站，无法恢复。\n\n其他文件不会动。确定删除？`
+      : `将把 ${count} 张定位截图（文件名里带坐标的游戏截图）移到回收站，需要的话可以从回收站还原。\n\n其他文件不会动。确定？`;
+    if (!confirm(msg)) return;
+    const r = await postJSON("/api/shots/clean").catch((e) => ({ error: e.message }));
+    alert(r.error ? "清理失败：" + r.error : `${perm ? "已永久删除" : "已移到回收站"} ${r.ok} 张` + (r.fail ? `，${r.fail} 张失败（可能正被占用）` : "") + "。");
+    return;
+  }
+  if (!shotDir) { alert("请先选择截图文件夹。"); return; }
+  const names = [];
+  for await (const [name, h] of shotDir.entries()) if (h.kind === "file" && parseShotName(name)) names.push(name);
+  if (!names.length) { alert("文件夹里没有定位截图。"); return; }
+  if (!confirm(`将永久删除 ${names.length} 张定位截图（文件名里带坐标的游戏截图），不进回收站，无法恢复。\n\n其他文件不会动。确定删除？`)) return;
+  if (await shotDir.requestPermission({ mode: "readwrite" }) !== "granted") { alert("没有拿到修改权限。"); return; }
+  let n = 0, fail = 0;
+  for (const name of names) {
+    try { await shotDir.removeEntry(name); n++; } catch { fail++; }
+  }
+  alert(`已删除 ${n} 张` + (fail ? `，${fail} 张删除失败（可能正被占用）` : "") + "。");
+};
+
+/* ---------- 游戏内小地图开关（只在主页面显示） ---------- */
+if (!OVERLAY && location.protocol.startsWith("http")) {
+  $("ovSection").style.display = "";
+  let ovState = "stopped";
+  const renderOv = (s) => {
+    ovState = s;
+    const btn = $("ovToggle");
+    if (s === "running") { setStatus("ov", "ok", "已打开 · Ctrl+Alt+M 锁定/解锁"); btn.textContent = "关闭小地图"; }
+    else if (s === "starting") { setStatus("ov", "warn", "正在打开…"); btn.textContent = "关闭小地图"; }
+    else { setStatus("ov", "", "未打开"); btn.textContent = "打开小地图"; }
+  };
+  const ovCall = (action) => fetch("/api/overlay" + (action ? "/" + action : ""),
+      action ? { method: "POST", headers: { "X-Tarkov-Map": "1" } } : {})
+    .then((r) => r.json()).then((d) => renderOv(d.state)).catch(() => setStatus("ov", "bad", "连不上本地服务"));
+  $("ovToggle").onclick = () => ovCall(ovState === "stopped" ? "start" : "stop");
+  ovCall();
+  setInterval(() => ovCall(), 2000);
+
+  // 小地图设置：存到本地服务，小地图窗口每隔一两秒读一次
+  const pct = (a) => Math.round(a / 255 * 100) + "%";
+  const renderSettings = (s) => {
+    for (const [id, k] of [["ovFollow", "follow"], ["ovRotate", "rotate"], ["ovLocked", "locked"], ["ovPeek", "peek"]]) {
+      if (document.activeElement !== $(id)) $(id).checked = !!s[k];
+    }
+    if (document.activeElement !== $("ovPeekSecs") && s.peekSecs) $("ovPeekSecs").value = s.peekSecs;
+    $("ovPeekRow").style.opacity = s.peek ? "1" : ".45";
+    if (document.activeElement !== $("ovAlpha")) { $("ovAlpha").value = s.alpha; $("ovAlphaVal").textContent = pct(s.alpha); }
+  };
+  const saveSetting = (patch) => fetch("/api/overlay/settings", {
+    method: "POST", headers: { "X-Tarkov-Map": "1", "Content-Type": "application/json" }, body: JSON.stringify(patch),
+  }).then((r) => r.json()).then(renderSettings).catch(() => {});
+  const loadSettings = () => fetch("/api/overlay/settings").then((r) => r.json()).then(renderSettings).catch(() => {});
+  $("ovFollow").onchange = () => { saveSetting({ follow: $("ovFollow").checked }); $("ovFollow").blur(); };
+  $("ovRotate").onchange = () => { saveSetting({ rotate: $("ovRotate").checked }); $("ovRotate").blur(); };
+  $("ovLocked").onchange = () => { saveSetting({ locked: $("ovLocked").checked }); $("ovLocked").blur(); };
+  $("ovPeek").onchange = () => { saveSetting({ peek: $("ovPeek").checked }); $("ovPeek").blur(); };
+  $("ovPeekSecs").onchange = () => {
+    const v = Math.max(2, Math.min(120, Math.round(+$("ovPeekSecs").value || 8)));
+    $("ovPeekSecs").value = v;
+    saveSetting({ peekSecs: v });
+    $("ovPeekSecs").blur();
+  };
+  $("ovAlpha").oninput = () => { $("ovAlphaVal").textContent = pct(+$("ovAlpha").value); };
+  $("ovAlpha").onchange = () => { saveSetting({ alpha: +$("ovAlpha").value }); $("ovAlpha").blur(); };
+  loadSettings();
+  setInterval(loadSettings, 2000);   // 快捷键改了锁定 / 透明度时同步过来
+}
+
+/* ---------- 主窗口和小地图互相同步 ---------- */
+// 两个窗口共用同一份本地存储；一边改了地图、阵营或图层开关，另一边马上跟着变
+const SYNC_TOGGLES = ["showEx", "showTr", "showLocks", "showSwitches", "showBtr", "showLabels", "showPlaces"];
+window.addEventListener("storage", (e) => {
+  if (e.key === "mapKey") {
+    if (e.newValue && MAPS[e.newValue] && e.newValue !== state.mapKey) setMap(e.newValue, true);
+  } else if (e.key === "faction") {
+    if (e.newValue && e.newValue !== state.faction) setFaction(e.newValue);
+  } else if (SYNC_TOGGLES.includes(e.key) && $(e.key)) {
+    $(e.key).checked = e.newValue === "1";
+    drawExtracts();
+    if (e.key === "showLabels") { drawTasks(); drawWaypoints(); }
+  }
+});
+
+/* ---------- 显示检测到的默认路径 ---------- */
+function showPaths(boxId, items) {
+  const box = $(boxId);
+  box.innerHTML = "";
+  for (const it of items) {
+    const row = document.createElement("div");
+    row.className = "p" + (it.exists ? "" : " miss");
+    const code = document.createElement("code");
+    code.textContent = it.path + (it.exists ? "" : "（还不存在）");
+    code.title = it.exists ? "检测到的路径" : "这是默认位置，但文件夹还不存在";
+    const btn = document.createElement("button");
+    btn.textContent = "复制";
+    btn.onclick = async () => {
+      try { await navigator.clipboard.writeText(it.path); btn.textContent = "已复制"; }
+      catch { prompt("复制下面的路径：", it.path); }
+      setTimeout(() => (btn.textContent = "复制"), 1500);
+    };
+    row.append(code, btn);
+    box.appendChild(row);
+  }
+}
+/* ---------- 本地服务直接监视截图 / 日志文件夹 ---------- */
+function showSource(boxId, key, current, isCustom) {
+  const box = $(boxId);
+  box.innerHTML = "";
+  const row = document.createElement("div");
+  row.className = "p";
+  const code = document.createElement("code");
+  code.textContent = current || "（没找到，点“更改”填路径）";
+  code.title = isCustom ? "你手动设置的路径" : "自动检测到的路径";
+  const change = document.createElement("button");
+  change.textContent = "更改";
+  change.onclick = () => {
+    const v = prompt("输入文件夹完整路径（可以从资源管理器地址栏复制）。\n留空 = 恢复自动检测。", current || "");
+    if (v === null) return;
+    postJSON("/api/config", { [key]: v.trim() }).then(renderConfig).catch((e) => alert(e.message));
+  };
+  row.append(code, change);
+  box.appendChild(row);
+}
+function renderConfig(cfg) {
+  showSource("shotPaths", "shotsDir", cfg.live.shotsDir, !!cfg.shotsDir);
+  showSource("logPaths", "logsDir", cfg.live.logsDir, !!cfg.logsDir);
+  $("autoDel").checked = !!cfg.autoDelete;
+  $("permDel").checked = !!cfg.permanentDelete;
+  updateDeleteLabels();
+}
+// 根据“永久删除”切换按钮和勾选框的文字
+function updateDeleteLabels() {
+  const perm = $("permDel").checked;
+  $("autoDel").parentElement.lastChild.textContent = perm ? " 读到位置后自动永久删除截图" : " 读到位置后自动把截图移到回收站";
+  $("cleanOld").textContent = perm ? "永久删除文件夹里已有的定位截图…" : "把文件夹里已有的定位截图移到回收站…";
+}
+$("permDel").onchange = () => {
+  const box = $("permDel");
+  if (box.checked && !confirm("勾选后，自动清理和“清理已有截图”都会直接永久删除截图，不进回收站，删了就找不回来。\n\n确定改成永久删除？")) { box.checked = false; return; }
+  postJSON("/api/config", { permanentDelete: box.checked }).catch((e) => alert(e.message));
+  updateDeleteLabels();
+  box.blur();
+};
+let liveSeq = null, liveRaid = null, liveKey = null;
+function pollLive() {
+  return fetch("/api/live").then((r) => r.json()).then((L) => {
+    setStatus("shot", L.shotsOk ? "ok" : "bad", L.shotsOk
+      ? "正在自动监视" + (L.deleted ? `（已${L.permanentDelete ? "删除" : "移到回收站"} ${L.deleted} 张）` : "")
+      : "找不到这个文件夹（游戏里截过一次图才会出现）");
+    const key = L.loc ? LOCATION_IDS[L.loc.toLowerCase()] : null;
+    setStatus("log", L.logsOk ? "ok" : "warn", !L.logsOk ? "找不到这个文件夹，地图需要手动选"
+      : L.loc ? "当前战局：" + (key ? NAMES[key] : L.loc + "（未知地图）") : "正在监视，等待进入战局");
+    // 进入新的一局（局数变了，或者日志里的地图变了）：换图（会清空轨迹）；同一张图就只清轨迹。
+    // 两个窗口各自判断，所以主窗口和小地图都会跟着换。
+    if (key && MAPS[key]) {
+      const newRaid = liveRaid !== null && (L.raid !== liveRaid || key !== liveKey);
+      if (liveRaid === null || newRaid) {
+        if (key !== state.mapKey) setMap(key, true);
+        else if (newRaid) { state.trail = []; if (state.last) drawPlayer(state.last, false); }
+      }
+    }
+    liveRaid = L.raid;
+    liveKey = key;
+    if (L.pos && L.seq !== liveSeq) {
+      const first = liveSeq === null;
+      const p = { ...L.pos };
+      setPosition(p, !first || Date.now() - p.time < 10 * 60 * 1000);
+    }
+    liveSeq = L.seq;
+  }).catch(() => { setStatus("shot", "bad", "连不上本地服务"); });
+}
+if (SERVER_MODE) {
+  $("pickShots").style.display = "none";
+  $("pickLogs").style.display = "none";
+  $("permRow").style.display = "";   // 直接打开 html 文件时本来就是永久删除，不显示这个选项
+  updateDeleteLabels();
+  fetch("/api/config").then((r) => r.json()).then(renderConfig).catch(() => {});
+  pollLive();
+  setInterval(pollLive, 1000);
+}
+
+(async () => {
+  if (SERVER_MODE) return;   // 由本地服务读文件夹，不需要浏览器的文件夹权限
+  if (!window.showDirectoryPicker) {
+    setStatus("shot", "bad", "请用 Chrome 或 Edge 打开");
+    setStatus("log", "bad", "请用 Chrome 或 Edge 打开");
+    return;
+  }
+  const s = await loadHandle("shots"); if (s) useShotDir(s, false);
+  const l = await loadHandle("logs"); if (l) useLogDir(l, false);
+})();
+</script>
+<script src="team.js"></script>
+</body>
+</html>

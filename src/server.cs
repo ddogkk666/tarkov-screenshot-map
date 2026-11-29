@@ -1,0 +1,617 @@
+// 本地服务（原来的 serve.js，改写成 C# 放进程序里，不再需要 Node.js）
+// 只监听 127.0.0.1，提供页面、地图图片缓存，以及截图 / 日志监视和各种设置的接口。
+// 接口和数据文件格式与原来的 serve.js 完全一样。
+using System;
+using System.IO;
+using System.Net;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Net.Sockets;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+class LocalServer {
+  public int Port;
+  readonly string root, cache, dataDir;
+  TcpListener listener;
+  readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+
+  // 小地图开关由程序主体实现（在界面线程上执行）
+  public Func<string> OverlayState = () => "stopped";
+  public Action<bool> RequestOverlay = (open) => { };
+
+  static readonly Dictionary<string, string> Types = new Dictionary<string, string> {
+    { ".html", "text/html; charset=utf-8" }, { ".js", "text/javascript; charset=utf-8" }, { ".css", "text/css; charset=utf-8" },
+    { ".svg", "image/svg+xml" }, { ".png", "image/png" }, { ".jpg", "image/jpeg" }, { ".webp", "image/webp" }, { ".json", "application/json" },
+  };
+  static readonly HashSet<string> Static = new HashSet<string> {
+    "/index.html", "/maps-config.js", "/extracts.js", "/tasks.js", "/places.js", "/team.js", "/vendor/leaflet.js", "/vendor/leaflet.css",
+  };
+
+  public LocalServer(string appDir, string dataDirectory, int port) {
+    root = appDir; cache = Path.Combine(appDir, "cache"); dataDir = dataDirectory; Port = port;
+    try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+  }
+
+  // ---------- 启动 / 停止 ----------
+  public bool Start() {
+    try {
+      listener = new TcpListener(IPAddress.Loopback, Port);
+      listener.Start();
+    } catch (SocketException) { return false; }   // 端口被占用
+    LoadConfig();
+    ResolveDirs();
+    new Thread(AcceptLoop) { IsBackground = true, Name = "http" }.Start();
+    shotTimer = new Timer(_ => ScanShots(), null, 200, 1000);
+    logTimer = new Timer(_ => ScanLogs(), null, 300, 3000);
+    return true;
+  }
+  public void Stop() {
+    try { listener.Stop(); } catch { }
+    if (shotTimer != null) shotTimer.Dispose();
+    if (logTimer != null) logTimer.Dispose();
+  }
+  Timer shotTimer, logTimer;
+
+  void AcceptLoop() {
+    while (true) {
+      TcpClient c;
+      try { c = listener.AcceptTcpClient(); } catch { return; }
+      ThreadPool.QueueUserWorkItem(_ => { try { Handle(c); } catch { } finally { try { c.Close(); } catch { } } });
+    }
+  }
+
+  // ---------- 极简 HTTP ----------
+  class Req { public string Method, Path; public Dictionary<string, string> Headers = new Dictionary<string, string>(); public byte[] Body = new byte[0]; }
+
+  static Req ReadRequest(NetworkStream s) {
+    var head = new MemoryStream();
+    int b, state = 0;
+    while (state < 4 && (b = s.ReadByte()) >= 0) {
+      head.WriteByte((byte)b);
+      if (head.Length > 64 * 1024) return null;
+      state = (b == '\r' && (state == 0 || state == 2)) || (b == '\n' && (state == 1 || state == 3)) ? state + 1 : (b == '\r' ? 1 : 0);
+    }
+    var lines = Encoding.UTF8.GetString(head.ToArray()).Split(new[] { "\r\n" }, StringSplitOptions.None);
+    var first = lines[0].Split(' ');
+    if (first.Length < 2) return null;
+    var r = new Req { Method = first[0].ToUpperInvariant() };
+    string target = first[1];
+    int q = target.IndexOf('?');
+    r.Path = Uri.UnescapeDataString(q >= 0 ? target.Substring(0, q) : target);
+    for (int i = 1; i < lines.Length; i++) {
+      int k = lines[i].IndexOf(':');
+      if (k > 0) r.Headers[lines[i].Substring(0, k).Trim().ToLowerInvariant()] = lines[i].Substring(k + 1).Trim();
+    }
+    string cl;
+    if (r.Headers.TryGetValue("content-length", out cl)) {
+      int len; int.TryParse(cl, out len);
+      if (len < 0 || len > 4 * 1024 * 1024) return null;
+      r.Body = new byte[len];
+      int read = 0;
+      while (read < len) { int n = s.Read(r.Body, read, len - read); if (n <= 0) break; read += n; }
+    }
+    return r;
+  }
+
+  static void Send(NetworkStream s, int code, byte[] body, string type) {
+    string reason = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 502 ? "Bad Gateway" : "Error";
+    string head = "HTTP/1.1 " + code + " " + reason + "\r\nContent-Type: " + (type ?? "text/plain; charset=utf-8") +
+                  "\r\nContent-Length: " + body.Length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    var h = Encoding.ASCII.GetBytes(head);
+    s.Write(h, 0, h.Length);
+    s.Write(body, 0, body.Length);
+  }
+  static void Send(NetworkStream s, int code, string text, string type) { Send(s, code, Encoding.UTF8.GetBytes(text), type); }
+  void SendJson(NetworkStream s, object data) { Send(s, 200, json.Serialize(data), Types[".json"]); }
+  void SendJson(NetworkStream s, int code, object data) { Send(s, code, json.Serialize(data), Types[".json"]); }
+
+  // 写操作只接受本程序页面发来的 POST（带自定义请求头，别的网站跨域发不了）
+  static bool Trusted(Req r) { string v; return r.Method == "POST" && r.Headers.TryGetValue("x-tarkov-map", out v) && v == "1"; }
+
+  Dictionary<string, object> BodyJson(Req r) {
+    try { return json.DeserializeObject(Encoding.UTF8.GetString(r.Body)) as Dictionary<string, object> ?? new Dictionary<string, object>(); }
+    catch { return new Dictionary<string, object>(); }
+  }
+
+  void Handle(TcpClient c) {
+    c.ReceiveTimeout = 10000; c.SendTimeout = 10000;
+    var s = c.GetStream();
+    var r = ReadRequest(s);
+    if (r == null) { Send(s, 400, "bad request", null); return; }
+    // 只认本机地址，防止别的网站通过 DNS 重绑定冒充本地页面
+    string host; r.Headers.TryGetValue("host", out host);
+    if (host != "127.0.0.1:" + Port && host != "localhost:" + Port) { Send(s, 403, "forbidden", null); return; }
+    string p = r.Path;
+
+    if (p == "/api/paths") { SendJson(s, DetectPaths()); return; }
+    if (p == "/api/live") { object j; lock (live) j = LiveJson(); SendJson(s, j); return; }
+    if (p == "/api/config") { ApiConfig(s, r); return; }
+    if (p == "/api/shots/count") { SendJson(s, new Dictionary<string, object> { { "count", ShotFiles().Count } }); return; }
+    if (p == "/api/shots/clean") {
+      if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+      var res = RemoveShots(ShotFiles());
+      SendJson(s, new Dictionary<string, object> { { "ok", res[0] }, { "fail", res[1] } });
+      return;
+    }
+    if (p == "/api/tasks") { ApiTasks(s, r); return; }
+    if (p == "/api/nav") { ApiNav(s, r); return; }
+    if (p == "/api/team/config") { ApiTeamConfig(s, r); return; }
+    if (p == "/api/team/sync") { ApiTeamSync(s, r); return; }
+    if (p == "/api/overlay/settings") {
+      if (r.Method == "POST") {
+        if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+        SendJson(s, WriteOverlaySettings(BodyJson(r)));
+      } else SendJson(s, ReadOverlaySettings());
+      return;
+    }
+    if (p.StartsWith("/api/overlay")) {
+      if (p != "/api/overlay") {
+        if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+        if (p == "/api/overlay/start") RequestOverlay(true);
+        else if (p == "/api/overlay/stop") RequestOverlay(false);
+        else { Send(s, 404, "not found", null); return; }
+      }
+      SendJson(s, new Dictionary<string, object> { { "state", OverlayState() } });
+      return;
+    }
+    if (p.StartsWith("/tdassets/")) { ProxyAsset(s, p.Substring("/tdassets/".Length)); return; }
+    if (p == "/") p = "/index.html";
+    if (!Static.Contains(p)) { Send(s, 404, "not found", null); return; }
+    string file = Path.Combine(root, p.TrimStart('/').Replace('/', '\\'));
+    if (!File.Exists(file)) { Send(s, 404, "not found", null); return; }
+    string type; Types.TryGetValue(Path.GetExtension(file).ToLowerInvariant(), out type);
+    Send(s, 200, File.ReadAllBytes(file), type);
+  }
+
+  // ---------- 地图图片：先看本地缓存，没有再从 tarkov.dev 下载并缓存 ----------
+  static readonly Regex SafeAsset = new Regex(@"^[A-Za-z0-9_\-./]+$");
+  void ProxyAsset(NetworkStream s, string rel) {
+    if (!SafeAsset.IsMatch(rel) || rel.Contains("..")) { Send(s, 400, "bad path", null); return; }
+    string type; Types.TryGetValue(Path.GetExtension(rel).ToLowerInvariant(), out type);
+    string file = Path.Combine(cache, rel.Replace('/', '\\'));
+    if (File.Exists(file)) { Send(s, 200, File.ReadAllBytes(file), type); return; }
+    try {
+      var req = (HttpWebRequest)WebRequest.Create("https://assets.tarkov.dev/" + rel);
+      req.UserAgent = "tarkov-shot-map";
+      req.Timeout = 20000;
+      byte[] data;
+      using (var resp = (HttpWebResponse)req.GetResponse())
+      using (var rs = resp.GetResponseStream())
+      using (var ms = new MemoryStream()) { rs.CopyTo(ms); data = ms.ToArray(); }
+      Directory.CreateDirectory(Path.GetDirectoryName(file));
+      File.WriteAllBytes(file, data);
+      Send(s, 200, data, type);
+    } catch (WebException e) {
+      var hr = e.Response as HttpWebResponse;
+      // 地图边缘本来就没有的瓦片会返回 404，照实转给页面
+      Send(s, hr != null && hr.StatusCode == HttpStatusCode.NotFound ? 404 : 502, "下载失败: " + e.Message, null);
+    }
+  }
+
+  // ---------- 检测截图 / 日志文件夹的默认位置 ----------
+  static bool IsDir(string p) { try { return !string.IsNullOrEmpty(p) && Directory.Exists(p); } catch { return false; } }
+
+  Dictionary<string, object> DetectPaths() {
+    // 文档文件夹（可能被 OneDrive 重定向）
+    var docs = new List<string>();
+    Action<string> addDoc = d => { if (!string.IsNullOrEmpty(d) && !docs.Contains(d, StringComparer.OrdinalIgnoreCase)) docs.Add(d); };
+    addDoc(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents"));
+    addDoc(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+    string od = Environment.GetEnvironmentVariable("OneDrive");
+    if (!string.IsNullOrEmpty(od)) { addDoc(Path.Combine(od, "Documents")); addDoc(Path.Combine(od, "文档")); }
+    var shots = docs.Select(d => Path.Combine(d, "Escape from Tarkov", "Screenshots")).ToList();
+
+    // 游戏安装目录：官方启动器写在卸载信息里；再加几个常见默认位置
+    var installs = new List<string>();
+    foreach (var key in new[] { @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\EscapeFromTarkov",
+                                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\EscapeFromTarkov" }) {
+      try {
+        using (var k = Registry.LocalMachine.OpenSubKey(key)) {
+          var v = k == null ? null : k.GetValue("InstallLocation") as string;
+          if (!string.IsNullOrEmpty(v)) installs.Add(v.Trim());
+        }
+      } catch { }
+    }
+    installs.AddRange(new[] { @"C:\Battlestate Games\Escape from Tarkov", @"C:\Battlestate Games\EFT",
+                              @"C:\Program Files (x86)\Steam\steamapps\common\Escape from Tarkov\build" });
+    var logs = installs.Distinct(StringComparer.OrdinalIgnoreCase).Select(d => Path.Combine(d, "Logs")).ToList();
+
+    Func<List<string>, object[]> pack = list => {
+      var items = list.Select(x => new Dictionary<string, object> { { "path", x }, { "exists", IsDir(x) } }).ToList();
+      var found = items.Where(i => (bool)i["exists"]).ToList();
+      return (found.Count > 0 ? found : items.Take(1).ToList()).Cast<object>().ToArray();
+    };
+    return new Dictionary<string, object> { { "screenshots", pack(shots) }, { "logs", pack(logs) } };
+  }
+
+  // ---------- 配置 ----------
+  Dictionary<string, object> config = new Dictionary<string, object>();
+  Dictionary<string, object> detected = new Dictionary<string, object>();
+  string ConfigFile { get { return Path.Combine(dataDir, "config.json"); } }
+
+  void LoadConfig() {
+    try { config = json.DeserializeObject(File.ReadAllText(ConfigFile)) as Dictionary<string, object> ?? new Dictionary<string, object>(); }
+    catch { config = new Dictionary<string, object>(); }
+  }
+  void SaveConfig() { Directory.CreateDirectory(dataDir); File.WriteAllText(ConfigFile, json.Serialize(config)); }
+  string ConfigStr(string k) { object v; return config.TryGetValue(k, out v) && v is string ? (string)v : ""; }
+  bool ConfigBool(string k) { object v; return config.TryGetValue(k, out v) && v is bool && (bool)v; }
+
+  void ResolveDirs() {
+    detected = DetectPaths();
+    Func<object, string> pick = list => {
+      var arr = (object[])list;
+      foreach (Dictionary<string, object> i in arr) if ((bool)i["exists"]) return (string)i["path"];
+      return arr.Length > 0 ? (string)((Dictionary<string, object>)arr[0])["path"] : "";
+    };
+    string shots = ConfigStr("shotsDir"); if (shots == "") shots = pick(detected["screenshots"]);
+    string logs = ConfigStr("logsDir"); if (logs == "") logs = pick(detected["logs"]);
+    lock (live) {
+      if (shots != live.ShotsDir) { live.ShotsDir = shots; shotSeen = null; }
+      if (logs != live.LogsDir) { live.LogsDir = logs; logTag = null; }
+      live.AutoDelete = ConfigBool("autoDelete");
+      live.PermanentDelete = ConfigBool("permanentDelete");
+    }
+  }
+
+  void ApiConfig(NetworkStream s, Req r) {
+    if (r.Method == "POST") {
+      if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+      var body = BodyJson(r);
+      foreach (var k in new[] { "shotsDir", "logsDir" }) {
+        if (!body.ContainsKey(k)) continue;
+        string v = (Convert.ToString(body[k]) ?? "").Trim().Trim('"');
+        if (v != "" && !IsDir(v)) { SendJson(s, 400, new Dictionary<string, object> { { "error", "文件夹不存在：" + v } }); return; }
+        if (v != "") config[k] = v; else config.Remove(k);   // 空字符串 = 恢复自动检测
+      }
+      if (body.ContainsKey("autoDelete")) config["autoDelete"] = Truthy(body["autoDelete"]);
+      if (body.ContainsKey("permanentDelete")) config["permanentDelete"] = Truthy(body["permanentDelete"]);
+      SaveConfig();
+      ResolveDirs();
+      ThreadPool.QueueUserWorkItem(_ => { ScanShots(); ScanLogs(); });
+    }
+    var outp = new Dictionary<string, object>(config);
+    outp["detected"] = detected;
+    lock (live) outp["live"] = LiveJson();
+    SendJson(s, outp);
+  }
+  static bool Truthy(object v) { return v is bool ? (bool)v : v != null && !(v is string && (string)v == "") && !(v is int && (int)v == 0); }
+
+  // ---------- 截图监视 ----------
+  class Live {
+    public int Seq, Raid, Deleted;
+    public Dictionary<string, object> Pos;
+    public string Loc, ShotsDir = "", LogsDir = "", Error = "";
+    public bool ShotsOk, LogsOk, AutoDelete, PermanentDelete;
+  }
+  readonly Live live = new Live();
+  Dictionary<string, object> LiveJson() {
+    return new Dictionary<string, object> {
+      { "seq", live.Seq }, { "pos", live.Pos }, { "raid", live.Raid }, { "loc", live.Loc },
+      { "shotsDir", live.ShotsDir }, { "logsDir", live.LogsDir }, { "shotsOk", live.ShotsOk }, { "logsOk", live.LogsOk },
+      { "autoDelete", live.AutoDelete }, { "permanentDelete", live.PermanentDelete }, { "deleted", live.Deleted }, { "error", live.Error },
+    };
+  }
+
+  const string NUM = @"(-?\d+(?:\.\d+)?)";
+  static readonly Regex ReShot = new Regex("_" + NUM + @",\s*" + NUM + @",\s*" + NUM + "_" + NUM + @",\s*" + NUM + @",\s*" + NUM + @",\s*" + NUM);
+  static Dictionary<string, object> ParseShot(string name) {
+    var m = ReShot.Match(name);
+    if (!m.Success) return null;
+    Func<int, double> g = i => double.Parse(m.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture);
+    return new Dictionary<string, object> {
+      { "x", g(1) }, { "y", g(2) }, { "z", g(3) }, { "qx", g(4) }, { "qy", g(5) }, { "qz", g(6) }, { "qw", g(7) }, { "name", name },
+    };
+  }
+
+  HashSet<string> shotSeen;
+  readonly Dictionary<string, DateTime> pendingDelete = new Dictionary<string, DateTime>();
+  int shotBusy = 0;
+
+  void ScanShots() {
+    if (Interlocked.Exchange(ref shotBusy, 1) == 1) return;
+    try {
+      string dir; lock (live) { dir = live.ShotsDir; live.ShotsOk = IsDir(dir); if (!live.ShotsOk) return; }
+      var names = Directory.GetFiles(dir).Select(Path.GetFileName).ToList();
+      bool first = shotSeen == null;
+      if (first) shotSeen = new HashSet<string>();
+      // 第一次只看最新的几张（文件名以日期开头），之后只看新文件
+      var candidates = first ? names.Where(n => ParseShot(n) != null).OrderBy(n => n, StringComparer.Ordinal).Reverse().Take(20).ToList()
+                             : names.Where(n => !shotSeen.Contains(n)).ToList();
+      foreach (var n in names) shotSeen.Add(n);
+      Dictionary<string, object> newest = null;
+      bool autoDel; lock (live) autoDel = live.AutoDelete;
+      foreach (var n in candidates) {
+        var p = ParseShot(n);
+        if (p == null) continue;
+        string full = Path.Combine(dir, n);
+        double t;
+        try { t = (File.GetLastWriteTimeUtc(full) - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; } catch { continue; }
+        p["time"] = t;
+        if (newest == null || t > (double)newest["time"]) newest = p;
+        if (!first && autoDel) lock (pendingDelete) pendingDelete[full] = DateTime.UtcNow;
+      }
+      if (newest != null) lock (live) { live.Pos = newest; live.Seq++; if (!first) newShots++; }
+      // 等游戏写完文件几秒后再删
+      List<string> ready;
+      lock (pendingDelete) {
+        ready = pendingDelete.Where(kv => (DateTime.UtcNow - kv.Value).TotalMilliseconds > 2500).Select(kv => kv.Key).ToList();
+        foreach (var f in ready) pendingDelete.Remove(f);
+      }
+      if (ready.Count > 0) { var res = RemoveShots(ready); lock (live) live.Deleted += res[0]; }
+    } catch (Exception e) { lock (live) live.Error = "读取截图文件夹失败：" + e.Message; }
+    finally { Interlocked.Exchange(ref shotBusy, 0); }
+  }
+
+  List<string> ShotFiles() {
+    string dir; lock (live) dir = live.ShotsDir;
+    try { return Directory.GetFiles(dir).Where(f => ParseShot(Path.GetFileName(f)) != null).ToList(); } catch { return new List<string>(); }
+  }
+
+  // 按设置删除：默认移到回收站；勾了“永久删除”就直接删掉。只会传进来带坐标的截图文件。
+  int[] RemoveShots(List<string> files) {
+    bool permanent; lock (live) permanent = live.PermanentDelete;
+    int ok = 0, fail = 0;
+    foreach (var f in files) {
+      try {
+        if (!File.Exists(f)) continue;
+        if (permanent) File.Delete(f);
+        else Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(f, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                                                                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+        ok++;
+      } catch { fail++; }
+    }
+    return new[] { ok, fail };
+  }
+
+  // ---------- 日志监视：每 3 秒看一次最新的 application 日志 ----------
+  string logTag, logFile = "";
+  long logSize = -1;
+  int logBusy = 0;
+  static readonly Regex ReLocation = new Regex(@"Location:\s*([A-Za-z0-9_]+)");
+
+  void ScanLogs() {
+    if (Interlocked.Exchange(ref logBusy, 1) == 1) return;
+    try {
+      string dir; lock (live) { dir = live.LogsDir; live.LogsOk = IsDir(dir); if (!live.LogsOk) return; }
+      var subs = Directory.GetDirectories(dir).Select(Path.GetFileName).Where(n => n.StartsWith("log_", StringComparison.OrdinalIgnoreCase))
+                          .OrderBy(n => n, StringComparer.Ordinal).ToList();
+      if (subs.Count > 0) dir = Path.Combine(dir, subs[subs.Count - 1]);
+      var files = Directory.GetFiles(dir).Select(Path.GetFileName)
+                           .Where(n => Regex.IsMatch(n, @"application.*\.log$", RegexOptions.IgnoreCase)).OrderBy(n => n, StringComparer.Ordinal).ToList();
+      if (files.Count == 0) return;
+      string file = Path.Combine(dir, files[files.Count - 1]);
+      long size = new FileInfo(file).Length;
+      if (file == logFile && size == logSize) return;
+      logFile = file; logSize = size;
+      string text;
+      // 游戏正在写这个文件，要用共享方式打开
+      using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+        long start = Math.Max(0, fs.Length - 4 * 1024 * 1024);
+        fs.Seek(start, SeekOrigin.Begin);
+        var buf = new byte[fs.Length - start];
+        int read = 0;
+        while (read < buf.Length) { int n = fs.Read(buf, read, buf.Length - read); if (n <= 0) break; read += n; }
+        text = Encoding.UTF8.GetString(buf, 0, read);
+      }
+      var all = ReLocation.Matches(text);
+      // tag 记录“哪个日志文件里有几条进图记录”。日志里还没有进图记录时也要记下来，
+      // 否则这次游戏启动后的第一局不会被当成“新的一局”，已经打开的小地图就不会换图。
+      string tag = file + "#" + all.Count;
+      if (tag != logTag) {
+        bool baseline = logTag == null;   // 程序刚启动（或刚换了日志文件夹）时读到的是已有记录，不算新的一局
+        logTag = tag;
+        if (all.Count > 0) {
+          lock (live) {
+            if (!baseline) live.Raid++;
+            live.Loc = all[all.Count - 1].Groups[1].Value;
+          }
+        }
+      }
+    } catch (Exception e) { lock (live) live.Error = "读取日志失败：" + e.Message; }
+    finally { Interlocked.Exchange(ref logBusy, 0); }
+  }
+
+  // ---------- 任务选择 / 路径点 / 小地图设置（主窗口和小地图共用） ----------
+  readonly object fileLock = new object();
+  Dictionary<string, object> ReadJsonFile(string name, Dictionary<string, object> fallback) {
+    try { return json.DeserializeObject(File.ReadAllText(Path.Combine(dataDir, name))) as Dictionary<string, object> ?? fallback; }
+    catch { return fallback; }
+  }
+  void WriteJsonFile(string name, object data) { Directory.CreateDirectory(dataDir); File.WriteAllText(Path.Combine(dataDir, name), json.Serialize(data)); }
+
+  static readonly Regex ReTaskId = new Regex("^[0-9a-f]{24}$", RegexOptions.IgnoreCase);
+  void ApiTasks(NetworkStream s, Req r) {
+    lock (fileLock) {
+      if (r.Method == "POST") {
+        if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+        var body = BodyJson(r);
+        var ids = (body.ContainsKey("ids") ? body["ids"] as object[] : null) ?? new object[0];
+        var clean = ids.OfType<string>().Where(x => ReTaskId.IsMatch(x)).Take(500).Cast<object>().ToArray();
+        bool show = !(body.ContainsKey("show") && body["show"] is bool && !(bool)body["show"]);
+        WriteJsonFile("selected-tasks.json", new Dictionary<string, object> { { "ids", clean }, { "show", show } });
+      }
+      SendJson(s, ReadJsonFile("selected-tasks.json", new Dictionary<string, object> { { "ids", new object[0] }, { "show", true } }));
+    }
+  }
+
+  static readonly Regex ReMapKey = new Regex("^[a-z0-9-]{1,40}$");
+  static string Clip(object v, int n) { var t = v == null ? "" : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture); return t.Length > n ? t.Substring(0, n) : t; }
+  static bool Num(object v, out double d) {
+    d = 0;
+    if (!(v is int || v is long || v is decimal || v is double || v is float)) return false;
+    d = Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture);
+    return !double.IsNaN(d) && !double.IsInfinity(d) && Math.Abs(d) < 100000;
+  }
+
+  void ApiNav(NetworkStream s, Req r) {
+    lock (fileLock) {
+      if (r.Method == "POST") {
+        if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+        var body = BodyJson(r);
+        var wps = new Dictionary<string, object>();
+        var src = body.ContainsKey("waypoints") ? body["waypoints"] as Dictionary<string, object> : null;
+        if (src != null) {
+          foreach (var kv in src) {
+            var list = kv.Value as object[];
+            if (!ReMapKey.IsMatch(kv.Key) || list == null) continue;
+            var outList = new List<object>();
+            foreach (var item in list) {
+              var w = item as Dictionary<string, object>;
+              double x, z; object ox, oz;
+              if (w == null || !w.TryGetValue("x", out ox) || !w.TryGetValue("z", out oz) || !Num(ox, out x) || !Num(oz, out z)) continue;
+              object id, n; w.TryGetValue("id", out id); w.TryGetValue("n", out n);
+              outList.Add(new Dictionary<string, object> { { "id", Clip(id, 24) }, { "x", x }, { "z", z }, { "n", Clip(n, 40) } });
+              if (outList.Count >= 100) break;
+            }
+            wps[kv.Key] = outList.ToArray();
+          }
+        }
+        object target = null;
+        var t = body.ContainsKey("target") ? body["target"] as Dictionary<string, object> : null;
+        object type;
+        if (t != null && t.TryGetValue("type", out type) && new[] { "wp", "task", "nearestTask" }.Contains(type as string)) {
+          object id, oi; t.TryGetValue("id", out id); t.TryGetValue("oi", out oi);
+          double oiNum; Num(oi, out oiNum);
+          target = new Dictionary<string, object> { { "type", type }, { "id", Clip(id, 40) }, { "oi", (int)oiNum } };
+        }
+        bool arrows = !(body.ContainsKey("arrows") && body["arrows"] is bool && !(bool)body["arrows"]);
+        WriteJsonFile("nav.json", new Dictionary<string, object> { { "waypoints", wps }, { "target", target }, { "arrows", arrows } });
+      }
+      SendJson(s, ReadJsonFile("nav.json", new Dictionary<string, object> { { "waypoints", new Dictionary<string, object>() }, { "target", null }, { "arrows", true } }));
+    }
+  }
+
+  // follow / rotate 存在 overlay-view.json；透明度和锁定存在 overlay-window.txt（悬浮窗直接读这个文件）
+  string WinFile { get { return Path.Combine(dataDir, "overlay-window.txt"); } }
+  Dictionary<string, object> ReadOverlaySettings() {
+    var view = ReadJsonFile("overlay-view.json", new Dictionary<string, object>());
+    int alpha = 215; bool locked = false;
+    try {
+      var p = File.ReadAllText(WinFile).Trim().Split(',');
+      if (p.Length >= 6) { int a; if (int.TryParse(p[4], out a) && a > 0) alpha = a; locked = p[5] == "1"; }
+    } catch { }
+    object f, rt, pk, ps;
+    double secs = 8;
+    if (view.TryGetValue("peekSecs", out ps)) Num(ps, out secs);
+    return new Dictionary<string, object> {
+      { "follow", !(view.TryGetValue("follow", out f) && f is bool && !(bool)f) },
+      { "rotate", view.TryGetValue("rotate", out rt) && rt is bool && (bool)rt },
+      { "peek", view.TryGetValue("peek", out pk) && pk is bool && (bool)pk },          // 只在截图后显示
+      { "peekSecs", (int)Math.Max(2, Math.Min(120, secs <= 0 ? 8 : secs)) },          // 显示几秒后自动隐藏
+      { "alpha", alpha }, { "locked", locked },
+    };
+  }
+  public Dictionary<string, object> OverlaySettings() { lock (fileLock) return ReadOverlaySettings(); }
+
+  // 有新截图（不算程序启动时已经存在的那些）就 +1，小地图用它来判断“刚截了图”
+  public int NewShotCount { get { lock (live) return newShots; } }
+  int newShots = 0;
+  Dictionary<string, object> WriteOverlaySettings(Dictionary<string, object> patch) {
+    lock (fileLock) {
+      var cur = ReadOverlaySettings();
+      if (patch.ContainsKey("follow") || patch.ContainsKey("rotate") || patch.ContainsKey("peek") || patch.ContainsKey("peekSecs")) {
+        double secs;
+        WriteJsonFile("overlay-view.json", new Dictionary<string, object> {
+          { "follow", patch.ContainsKey("follow") ? Truthy(patch["follow"]) : cur["follow"] },
+          { "rotate", patch.ContainsKey("rotate") ? Truthy(patch["rotate"]) : cur["rotate"] },
+          { "peek", patch.ContainsKey("peek") ? Truthy(patch["peek"]) : cur["peek"] },
+          { "peekSecs", patch.ContainsKey("peekSecs") && Num(patch["peekSecs"], out secs) ? (int)Math.Max(2, Math.Min(120, Math.Round(secs))) : cur["peekSecs"] },
+        });
+      }
+      if (patch.ContainsKey("alpha") || patch.ContainsKey("locked")) {
+        var p = new[] { "0", "0", "0", "0", cur["alpha"].ToString(), (bool)cur["locked"] ? "1" : "0" };
+        try { var q = File.ReadAllText(WinFile).Trim().Split(','); if (q.Length >= 6) p = q.Take(6).ToArray(); } catch { }
+        double a;
+        if (patch.ContainsKey("alpha")) p[4] = (Num(patch["alpha"], out a) ? (int)Math.Max(60, Math.Min(255, Math.Round(a))) : 215).ToString();
+        if (patch.ContainsKey("locked")) p[5] = Truthy(patch["locked"]) ? "1" : "0";
+        Directory.CreateDirectory(dataDir);
+        File.WriteAllText(WinFile, string.Join(",", p));
+      }
+      return ReadOverlaySettings();
+    }
+  }
+
+  // ---------- 队友共享 ----------
+  // 设置存在 team.json。联网本身在页面里做（WebRTC / 加密都在浏览器内核里），
+  // 主窗口和小地图里只有一个页面负责联网（主窗口优先），它把队友列表交给这里，另一个页面来取。
+  static readonly Regex ReRelay = new Regex(@"^wss?://[A-Za-z0-9.-]{1,100}(:\d{1,5})?(/[A-Za-z0-9._~/-]{0,100})?$");
+  static readonly Regex RePageId = new Regex("^[0-9a-f]{4,16}$");
+  static readonly Regex RePeerId = new Regex("^[0-9a-f]{16}$");
+  static readonly Regex ReColor = new Regex("^#[0-9a-f]{6}$");
+
+  Dictionary<string, object> TeamConfig() {   // 调用方持有 fileLock
+    var c = ReadJsonFile("team.json", new Dictionary<string, object>());
+    object v;
+    string peerId = c.TryGetValue("peerId", out v) ? v as string : null;
+    if (peerId == null || !RePeerId.IsMatch(peerId)) {
+      var b = new byte[8];
+      using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(b);
+      peerId = string.Concat(b.Select(x => x.ToString("x2")));
+      c["peerId"] = peerId;
+      WriteJsonFile("team.json", c);
+    }
+    var relays = (c.TryGetValue("relays", out v) ? v as object[] : null) ?? new object[0];
+    return new Dictionary<string, object> {
+      { "on", c.TryGetValue("on", out v) && v is bool && (bool)v },
+      { "name", Clip(c.TryGetValue("name", out v) ? v : "", 16) },
+      { "pass", Clip(c.TryGetValue("pass", out v) ? v : "", 64) },
+      { "color", c.TryGetValue("color", out v) && v is string && ReColor.IsMatch((string)v) ? v : "" },   // 空 = 默认
+      { "relays", relays.OfType<string>().Where(x => ReRelay.IsMatch(x)).Take(6).Cast<object>().ToArray() },
+      { "peerId", peerId },
+    };
+  }
+
+  void ApiTeamConfig(NetworkStream s, Req r) {
+    if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+    var body = BodyJson(r);
+    lock (fileLock) {
+      var c = TeamConfig();
+      if (body.ContainsKey("name")) c["name"] = Clip(body["name"], 16).Trim();
+      if (body.ContainsKey("pass")) c["pass"] = Clip(body["pass"], 64);
+      if (body.ContainsKey("on")) c["on"] = Truthy(body["on"]);
+      if (body.ContainsKey("color")) { var col = Clip(body["color"], 7).ToLowerInvariant(); c["color"] = ReColor.IsMatch(col) ? col : ""; }
+      if (body.ContainsKey("relays")) {
+        var list = (body["relays"] as object[]) ?? new object[0];
+        var bad = list.OfType<string>().FirstOrDefault(x => !ReRelay.IsMatch(x));
+        if (bad != null || list.Length > 6) { SendJson(s, 400, new Dictionary<string, object> { { "error", bad != null ? "地址格式不对：" + bad : "最多 6 个地址" } }); return; }
+        c["relays"] = list.OfType<string>().Cast<object>().ToArray();
+      }
+      if ((bool)c["on"] && ((string)c["pass"] == "" || (string)c["name"] == "")) { SendJson(s, 400, new Dictionary<string, object> { { "error", "昵称和密码不能为空" } }); return; }
+      WriteJsonFile("team.json", c);
+      SendJson(s, TeamConfig());
+    }
+  }
+
+  readonly object teamLock = new object();
+  string teamOwner, teamOwnerRole;
+  DateTime teamOwnerSeen;
+  object teamPeers = new object[0], teamStatus;
+
+  void ApiTeamSync(NetworkStream s, Req r) {
+    if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+    var body = BodyJson(r);
+    string id = Clip(body.ContainsKey("id") ? body["id"] : "", 16), role = Clip(body.ContainsKey("role") ? body["role"] : "", 10);
+    var outp = new Dictionary<string, object>();
+    lock (teamLock) {
+      var now = DateTime.UtcNow;
+      bool canOwn = (role == "main" || role == "overlay") && RePageId.IsMatch(id);
+      bool expired = teamOwner == null || (now - teamOwnerSeen).TotalSeconds > 6;
+      if (canOwn && (expired || teamOwner == id || (teamOwnerRole == "overlay" && role == "main"))) {
+        if (teamOwner != id) { teamOwner = id; teamOwnerRole = role; teamPeers = new object[0]; teamStatus = null; }
+        teamOwnerSeen = now;
+        var peers = body.ContainsKey("peers") ? body["peers"] as object[] : null;
+        if (peers != null && peers.Length <= 32) { teamPeers = peers; teamStatus = body.ContainsKey("status") ? body["status"] : null; }
+      }
+      outp["owner"] = teamOwner;
+      outp["peers"] = teamPeers;
+      outp["status"] = teamStatus;
+    }
+    lock (fileLock) outp["cfg"] = TeamConfig();
+    SendJson(s, outp);
+  }
+}

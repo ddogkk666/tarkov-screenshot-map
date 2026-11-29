@@ -1,0 +1,11 @@
+# 编译和打包产物（程序发在 GitHub Releases 里）
+TarkovMap.exe
+dist/
+src/app.ico
+src/icon-preview.png
+
+# 运行时下载的地图图片缓存
+cache/
+
+# 本地开发配置
+.claude/
