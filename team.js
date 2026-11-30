@@ -5,8 +5,6 @@
 // - 同一台电脑上主窗口和小地图只有一个页面负责联网（主窗口优先），另一个从本地服务读结果。
 "use strict";
 (() => {
-  if (!location.protocol.startsWith("http")) { $("teamSection").style.display = "none"; return; }
-
   const DEFAULT_RELAYS = [
     "wss://broker-cn.emqx.io:8084/mqtt",
     "wss://broker.emqx.io:8084/mqtt",
@@ -333,11 +331,13 @@
       const body = { id: PAGE_ID, role: ROLE };
       if (team.owner && !TEST) { body.peers = ownView(); body.status = ownStatus(); }
       const r = await postJSON("/api/team/sync", body);
-      team.cfg = r.cfg;
+      // 调试模式只进单独的测试房间（teamtestpass），绝不进真实队伍
+      team.cfg = TEST ? { ...r.cfg, pass: params.get("teamtestpass") || "", on: !!params.get("teamtestpass") } : r.cfg;
       team.owner = TEST ? true : r.owner === PAGE_ID;
-      const want = team.owner && r.cfg.on && r.cfg.pass;
+      const cfg = team.cfg;   // 调试模式下是测试房间的设置，不能用 r.cfg
+      const want = team.owner && cfg.on && cfg.pass;
       if (!want) stop();
-      else if (!team.run || team.run.sig !== runSig(r.cfg)) { stop(); start(r.cfg); }
+      else if (!team.run || team.run.sig !== runSig(cfg)) { stop(); start(cfg); }
       if (!team.owner) { team.view = (r.peers || []).filter((p) => p && typeof p.id === "string"); team.status = r.status; }
       fillForm();
       render();
@@ -395,19 +395,20 @@
     if (c && c.on && st && st.ready && !team.view.length) {
       box.innerHTML = '<span class="hint">还没有队友。把密码发给队友，让他们填一样的密码再点“加入队伍”。</span>';
     }
-    const me = state.last;
+    const me = playerHere();
     for (const p of team.view) {
       const row = document.createElement("div");
       row.innerHTML = `<span class="sw"></span><span class="nm"></span><span class="d"></span><span class="dir"></span>`;
       row.children[0].style.background = p.color;
       row.children[1].textContent = p.name;
-      row.children[1].title = p.link === "p2p" ? "直连（不经过中转站）" : "通过中转站（已加密）";
-      row.children[1].insertAdjacentHTML("beforeend", ` <small style="color:var(--muted)">${p.link === "p2p" ? "直连" : "中转"}</small>`);
+      row.children[1].title = (p.link === "p2p" ? "直连（不经过中转站）" : "通过中转站（已加密）") + (p.pos ? " · 位置是 " + ago(p.posAt) + "截的图" : "");
+      row.children[1].insertAdjacentHTML("beforeend", ` <small style="color:var(--muted)">${p.link === "p2p" ? "直连" : "中转"}${p.pos ? " · " + ago(p.posAt) : ""}</small>`);
+      const here = p.pos && geo(p.pos.map) === geo(state.mapKey);
       if (!p.pos) row.children[2].textContent = "还没截图";
-      else if (me && me.mapKey === state.mapKey && geo(p.pos.map) === geo(state.mapKey)) row.children[2].textContent = Math.round(Math.hypot(p.pos.x - me.x, p.pos.z - me.z)) + "m";
-      else row.children[2].textContent = shortMap(p.pos.map);
-      row.children[3].textContent = p.pos ? ago(p.posAt) : "";
-      row.children[3].style.width = "4.5em";
+      else if (me && here) row.children[2].textContent = Math.round(Math.hypot(p.pos.x - me.x, p.pos.z - me.z)) + "m";
+      else row.children[2].textContent = here ? "" : shortMap(p.pos.map);
+      // 相对你朝向的方向（前方 / 右前 / 左后……）
+      row.children[3].textContent = me && here ? relDir(me, p.pos.x, p.pos.z) : "";
       box.appendChild(row);
     }
     const sig = JSON.stringify(team.view.map((p) => [p.id, p.name, p.color, p.pos, p.posAt]));
@@ -437,8 +438,38 @@
           { permanent: true, direction: "top", offset: [0, -12], className: "ex-label" })
         .addTo(teamLayer);
     }
+    // 角色周围一圈指向队友的箭头，箭头外面写距离（队友不在屏幕里也能知道在哪边、多远）
+    const me = playerHere();
+    if (!me || !$("teamArrows").checked) return;
+    const p0 = map.project(toLatLng(me.x, me.z), 0);
+    const parts = [];
+    for (const p of team.view) {
+      if (!p.pos || geo(p.pos.map) !== geo(state.mapKey)) continue;
+      const d = Math.hypot(p.pos.x - me.x, p.pos.z - me.z);
+      if (d < 5) continue;
+      const q = map.project(toLatLng(p.pos.x, p.pos.z), 0);
+      const a = Math.atan2(q.y - p0.y, q.x - p0.x);
+      const R = 50, tx = Math.cos(a) * (R + 22), ty = Math.sin(a) * (R + 22);
+      parts.push(`<g transform="rotate(${(a * 180 / Math.PI).toFixed(1)})"><path d="M${R + 9} 0 L${R - 3} -7 L${R} 0 L${R - 3} 7 Z" fill="${p.color}" stroke="#111" stroke-width="1.2"/></g>` +
+        `<text class="tm-dist" x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" fill="${p.color}">${Math.round(d)}m</text>`);
+    }
+    if (!parts.length) return;
+    L.marker(toLatLng(me.x, me.z), { icon: L.divIcon({ className: "ring-icon", iconSize: [0, 0], iconAnchor: [0, 0],
+      html: `<svg width="1" height="1" style="position:absolute;left:0;top:0">${parts.join("")}</svg>` }), interactive: false, zIndexOffset: 880 }).addTo(teamLayer);
   }
-  window.drawTeam = () => { teamLayer = null; drawTeam(); };   // 换地图后重画
+  window.drawTeam = () => { teamLayer = null; drawTeam(); };   // 换地图、自己位置变了之后重画
+  // 小地图顶部的提示：同一张图上的队友，按距离排
+  window.teamHudRows = (me) => {
+    if (!$("teamArrows").checked || !me) return [];
+    return team.view.filter((p) => p.pos && geo(p.pos.map) === geo(state.mapKey))
+      .map((p) => ({ name: p.name, color: p.color, d: Math.hypot(p.pos.x - me.x, p.pos.z - me.z), dir: relDir(me, p.pos.x, p.pos.z) }))
+      .sort((a, b) => a.d - b.d).slice(0, 4);
+  };
+  $("teamArrows").checked = localStorage.getItem("teamArrows") !== "0";
+  $("teamArrows").onchange = () => { localStorage.setItem("teamArrows", $("teamArrows").checked ? "1" : "0"); window.drawTeam(); render(); };
+  window.addEventListener("storage", (e) => {
+    if (e.key === "teamArrows") { $("teamArrows").checked = e.newValue !== "0"; window.drawTeam(); }
+  });
   setInterval(() => { lastDrawn = ""; render(); }, 15000);   // 刷新“几分钟前”
 
   const saveCfg = (patch) => postJSON("/api/team/config", patch).then((c) => { team.cfg = { ...team.cfg, ...c }; fillForm(); render(); sync(); });

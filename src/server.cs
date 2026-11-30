@@ -1,6 +1,5 @@
-// 本地服务（原来的 serve.js，改写成 C# 放进程序里，不再需要 Node.js）
+// 本地服务（跑在程序里面，不需要 Node.js）
 // 只监听 127.0.0.1，提供页面、地图图片缓存，以及截图 / 日志监视和各种设置的接口。
-// 接口和数据文件格式与原来的 serve.js 完全一样。
 using System;
 using System.IO;
 using System.Net;
@@ -52,6 +51,7 @@ class LocalServer {
   public void Stop() {
     try { listener.Stop(); } catch { }
     if (shotTimer != null) shotTimer.Dispose();
+    if (shotWatcher != null) try { shotWatcher.Dispose(); } catch { }
     if (logTimer != null) logTimer.Dispose();
   }
   Timer shotTimer, logTimer;
@@ -65,7 +65,7 @@ class LocalServer {
   }
 
   // ---------- 极简 HTTP ----------
-  class Req { public string Method, Path; public Dictionary<string, string> Headers = new Dictionary<string, string>(); public byte[] Body = new byte[0]; }
+  class Req { public string Method, Path, Query = ""; public Dictionary<string, string> Headers = new Dictionary<string, string>(); public byte[] Body = new byte[0]; }
 
   static Req ReadRequest(NetworkStream s) {
     var head = new MemoryStream();
@@ -82,6 +82,7 @@ class LocalServer {
     string target = first[1];
     int q = target.IndexOf('?');
     r.Path = Uri.UnescapeDataString(q >= 0 ? target.Substring(0, q) : target);
+    if (q >= 0) r.Query = target.Substring(q + 1);
     for (int i = 1; i < lines.Length; i++) {
       int k = lines[i].IndexOf(':');
       if (k > 0) r.Headers[lines[i].Substring(0, k).Trim().ToLowerInvariant()] = lines[i].Substring(k + 1).Trim();
@@ -127,8 +128,24 @@ class LocalServer {
     if (host != "127.0.0.1:" + Port && host != "localhost:" + Port) { Send(s, 403, "forbidden", null); return; }
     string p = r.Path;
 
-    if (p == "/api/paths") { SendJson(s, DetectPaths()); return; }
     if (p == "/api/live") { object j; lock (live) j = LiveJson(); SendJson(s, j); return; }
+    if (p == "/api/live/wait") {
+      // 长轮询：页面带上它已有的序号，有新截图就马上返回，最多等 25 秒
+      int since = int.MinValue;
+      foreach (var kv in r.Query.Split('&')) if (kv.StartsWith("seq=")) int.TryParse(kv.Substring(4), out since);
+      object j;
+      lock (live) {
+        var end = DateTime.UtcNow.AddSeconds(25);
+        while (live.Seq == since) {
+          var left = end - DateTime.UtcNow;
+          if (left <= TimeSpan.Zero) break;
+          Monitor.Wait(live, left);
+        }
+        j = LiveJson();
+      }
+      SendJson(s, j);
+      return;
+    }
     if (p == "/api/config") { ApiConfig(s, r); return; }
     if (p == "/api/shots/count") { SendJson(s, new Dictionary<string, object> { { "count", ShotFiles().Count } }); return; }
     if (p == "/api/shots/clean") {
@@ -139,6 +156,8 @@ class LocalServer {
     }
     if (p == "/api/tasks") { ApiTasks(s, r); return; }
     if (p == "/api/nav") { ApiNav(s, r); return; }
+    if (p == "/api/hotkeys") { ApiHotkeys(s, r); return; }
+    if (p == "/api/autoshot") { ApiAutoShot(s, r); return; }
     if (p == "/api/team/config") { ApiTeamConfig(s, r); return; }
     if (p == "/api/team/sync") { ApiTeamSync(s, r); return; }
     if (p == "/api/overlay/settings") {
@@ -310,12 +329,42 @@ class LocalServer {
 
   HashSet<string> shotSeen;
   readonly Dictionary<string, DateTime> pendingDelete = new Dictionary<string, DateTime>();
-  int shotBusy = 0;
+  int shotBusy = 0, scanAgain = 0;
+  // 有新截图（不算启动时已有的）时触发，小地图窗口用它马上显示
+  public event Action NewShot;
+
+  // 截图文件夹一有新文件就马上扫描（游戏一创建文件，文件名里就有坐标了）；
+  // 每秒一次的定时扫描保留作后备（网络盘、监视出错等情况）
+  FileSystemWatcher shotWatcher;
+  string shotWatchDir;
+  void EnsureWatcher(string dir) {
+    if (shotWatcher != null && shotWatchDir == dir) return;
+    if (shotWatcher != null) { try { shotWatcher.Dispose(); } catch { } shotWatcher = null; }
+    shotWatchDir = dir;
+    try {
+      var w = new FileSystemWatcher(dir) { NotifyFilter = NotifyFilters.FileName, IncludeSubdirectories = false };
+      w.Created += (s, e) => ThreadPool.QueueUserWorkItem(_ => ScanShots());
+      w.Renamed += (s, e) => ThreadPool.QueueUserWorkItem(_ => ScanShots());
+      w.Error += (s, e) => { shotWatchDir = null; };   // 下次扫描时重建
+      w.EnableRaisingEvents = true;
+      shotWatcher = w;
+    } catch { shotWatchDir = null; }
+  }
 
   void ScanShots() {
-    if (Interlocked.Exchange(ref shotBusy, 1) == 1) return;
+    while (true) {
+      // 正在扫描时又来了新文件：记下来，扫完再扫一次
+      if (Interlocked.Exchange(ref shotBusy, 1) == 1) { Interlocked.Exchange(ref scanAgain, 1); return; }
+      Interlocked.Exchange(ref scanAgain, 0);
+      try { ScanShotsOnce(); } finally { Interlocked.Exchange(ref shotBusy, 0); }
+      if (Interlocked.CompareExchange(ref scanAgain, 0, 1) != 1) return;
+    }
+  }
+
+  void ScanShotsOnce() {
     try {
       string dir; lock (live) { dir = live.ShotsDir; live.ShotsOk = IsDir(dir); if (!live.ShotsOk) return; }
+      EnsureWatcher(dir);
       var names = Directory.GetFiles(dir).Select(Path.GetFileName).ToList();
       bool first = shotSeen == null;
       if (first) shotSeen = new HashSet<string>();
@@ -335,7 +384,11 @@ class LocalServer {
         if (newest == null || t > (double)newest["time"]) newest = p;
         if (!first && autoDel) lock (pendingDelete) pendingDelete[full] = DateTime.UtcNow;
       }
-      if (newest != null) lock (live) { live.Pos = newest; live.Seq++; if (!first) newShots++; }
+      if (newest != null) {
+        lock (live) { live.Pos = newest; live.Seq++; if (!first) newShots++; Monitor.PulseAll(live); }   // 叫醒等待中的页面
+        var h = NewShot;
+        if (!first && h != null) try { h(); } catch { }
+      }
       // 等游戏写完文件几秒后再删
       List<string> ready;
       lock (pendingDelete) {
@@ -344,7 +397,6 @@ class LocalServer {
       }
       if (ready.Count > 0) { var res = RemoveShots(ready); lock (live) live.Deleted += res[0]; }
     } catch (Exception e) { lock (live) live.Error = "读取截图文件夹失败：" + e.Message; }
-    finally { Interlocked.Exchange(ref shotBusy, 0); }
   }
 
   List<string> ShotFiles() {
@@ -533,6 +585,106 @@ class LocalServer {
         File.WriteAllText(WinFile, string.Join(",", p));
       }
       return ReadOverlaySettings();
+    }
+  }
+
+  // ---------- 快捷键（存在 hotkeys.json，由程序主体注册成全局快捷键） ----------
+  public static readonly string[] HotkeyActions = { "lock", "hide", "alphaUp", "alphaDown", "close", "removeWp" };
+  public static readonly Dictionary<string, string> HotkeyNames = new Dictionary<string, string> {
+    { "lock", "锁定/解锁小地图" }, { "hide", "隐藏/显示小地图" }, { "alphaUp", "小地图更不透明" },
+    { "alphaDown", "小地图更透明" }, { "close", "关闭小地图" }, { "removeWp", "移除下一个路径点" },
+  };
+  static readonly Dictionary<string, string> HotkeyDefaults = new Dictionary<string, string> {
+    { "lock", "Ctrl+Alt+M" }, { "hide", "Ctrl+Alt+H" }, { "alphaUp", "Ctrl+Alt+Up" },
+    { "alphaDown", "Ctrl+Alt+Down" }, { "close", "Ctrl+Alt+Q" }, { "removeWp", "Ctrl+Alt+D" },
+  };
+  static readonly Regex ReHotkey = new Regex(@"^((Ctrl|Alt|Shift|Win)\+){1,4}([A-Z]|D[0-9]|F([1-9]|1[0-9]|2[0-4])|Up|Down|Left|Right|NumPad[0-9]|Home|End|Insert|Delete|PageUp|PageDown|Space)$");
+  // 必须带 Ctrl 或 Alt，免得抢走游戏里的普通按键
+  static bool ValidHotkey(string k) { return ReHotkey.IsMatch(k) && (k.Contains("Ctrl+") || k.Contains("Alt+")); }
+
+  public event Action HotkeysChanged;
+  public readonly Dictionary<string, string> HotkeyStatus = new Dictionary<string, string>();   // 程序主体注册后填：ok / idle / fail / off
+
+  public Dictionary<string, string> Hotkeys() {
+    lock (fileLock) {
+      var f = ReadJsonFile("hotkeys.json", new Dictionary<string, object>());
+      var o = new Dictionary<string, string>();
+      foreach (var a in HotkeyActions) {
+        object v; string k = f.TryGetValue(a, out v) ? v as string : null;
+        o[a] = k != null && (k == "" || ValidHotkey(k)) ? k : HotkeyDefaults[a];
+      }
+      return o;
+    }
+  }
+
+  void ApiHotkeys(NetworkStream s, Req r) {
+    if (r.Method == "POST") {
+      if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+      var body = BodyJson(r);
+      lock (fileLock) {
+        var cur = Hotkeys();
+        if (body.ContainsKey("reset") && Truthy(body["reset"])) cur = new Dictionary<string, string>(HotkeyDefaults);
+        else {
+          string action = Clip(body.ContainsKey("action") ? body["action"] : "", 20), key = Clip(body.ContainsKey("key") ? body["key"] : "", 40);
+          if (!HotkeyActions.Contains(action)) { SendJson(s, 400, new Dictionary<string, object> { { "error", "未知的操作" } }); return; }
+          if (key != "" && !ValidHotkey(key)) { SendJson(s, 400, new Dictionary<string, object> { { "error", "快捷键要包含 Ctrl 或 Alt（免得和游戏按键冲突）" } }); return; }
+          var dup = cur.Where(kv => kv.Key != action && key != "" && kv.Value == key).Select(kv => kv.Key).FirstOrDefault();
+          if (dup != null) { SendJson(s, 400, new Dictionary<string, object> { { "error", "和「" + HotkeyNames[dup] + "」的快捷键重复了" } }); return; }
+          cur[action] = key;
+        }
+        WriteJsonFile("hotkeys.json", cur);
+      }
+      var h = HotkeysChanged;
+      if (h != null) h();
+    }
+    Dictionary<string, string> st;
+    lock (HotkeyStatus) st = new Dictionary<string, string>(HotkeyStatus);
+    SendJson(s, new Dictionary<string, object> { { "keys", Hotkeys() }, { "status", st }, { "names", HotkeyNames } });
+  }
+
+  // ---------- 自动截图（定时替玩家按游戏里的截图键；默认关闭，开启前页面会提示风险） ----------
+  // 玩家按哪个键就绑哪个（键名和 System.Windows.Forms.Keys 一致），但 Esc 和鼠标左右键不行（会打开菜单 / 开枪）
+  static readonly Regex ReShotKeyName = new Regex(@"^[A-Za-z][A-Za-z0-9]{0,19}$");
+  static readonly HashSet<string> BannedShotKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Escape", "LButton", "RButton", "None" };
+  static bool ValidShotKey(string k) { return ReShotKeyName.IsMatch(k) && !BannedShotKeys.Contains(k); }
+  readonly object autoLock = new object();
+  bool autoOn = false; string autoKey = "PrintScreen"; int autoSecs = 10;
+  public string AutoShotStatus = "off";   // 程序主体填：off / waiting / running
+  public int AutoShotCount = 0;           // 本次开启后按了几次
+  bool autoLoaded = false;
+
+  void LoadAutoShot() {
+    var c = ReadJsonFile("autoshot.json", new Dictionary<string, object>());
+    object v; double d;
+    autoOn = c.TryGetValue("on", out v) && v is bool && (bool)v;
+    autoKey = c.TryGetValue("key", out v) && v is string && ValidShotKey((string)v) ? (string)v : "PrintScreen";
+    autoSecs = c.TryGetValue("secs", out v) && Num(v, out d) ? (int)Math.Max(2, Math.Min(600, d)) : 10;
+    autoLoaded = true;
+  }
+  // 程序主体每次检查时调用
+  public void AutoShotSettings(out bool on, out string key, out int secs) {
+    lock (autoLock) { if (!autoLoaded) lock (fileLock) LoadAutoShot(); on = autoOn; key = autoKey; secs = autoSecs; }
+  }
+
+  void ApiAutoShot(NetworkStream s, Req r) {
+    lock (autoLock) {
+      if (!autoLoaded) lock (fileLock) LoadAutoShot();
+      if (r.Method == "POST") {
+        if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+        var body = BodyJson(r);
+        double d;
+        if (body.ContainsKey("key")) {
+          var k = Clip(body["key"], 20);
+          if (!ValidShotKey(k)) { SendJson(s, 400, new Dictionary<string, object> { { "error", "不能用这个键（Esc 和鼠标左右键不行）" } }); return; }
+          autoKey = k;
+        }
+        if (body.ContainsKey("secs") && Num(body["secs"], out d)) autoSecs = (int)Math.Max(2, Math.Min(600, Math.Round(d)));
+        if (body.ContainsKey("on")) { bool on = Truthy(body["on"]); if (on && !autoOn) AutoShotCount = 0; autoOn = on; }
+        lock (fileLock) WriteJsonFile("autoshot.json", new Dictionary<string, object> { { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs } });
+      }
+      SendJson(s, new Dictionary<string, object> {
+        { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs }, { "status", autoOn ? AutoShotStatus : "off" }, { "count", AutoShotCount },
+      });
     }
   }
 

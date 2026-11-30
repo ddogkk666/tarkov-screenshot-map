@@ -7,6 +7,7 @@ using System;
 using System.IO;
 using System.Drawing;
 using System.Threading;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Diagnostics;
 using System.Net.Sockets;
@@ -25,6 +26,31 @@ static class Program {
   public static Icon AppIcon;
 
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+  // 快捷键显示用：Ctrl+Alt+Up -> Ctrl+Alt+↑，Ctrl+Alt+D1 -> Ctrl+Alt+1
+  public static string KeyText(string k) {
+    if (string.IsNullOrEmpty(k)) return "未设置";
+    var parts = k.Split('+');
+    string last = parts[parts.Length - 1];
+    if (last == "Up") last = "↑"; else if (last == "Down") last = "↓"; else if (last == "Left") last = "←"; else if (last == "Right") last = "→";
+    else if (last.Length == 2 && last[0] == 'D' && char.IsDigit(last[1])) last = last.Substring(1);
+    else if (last.StartsWith("NumPad")) last = "小键盘" + last.Substring(6);
+    parts[parts.Length - 1] = last;
+    return string.Join("+", parts);
+  }
+  // "Ctrl+Alt+M" -> 修饰键 + 虚拟键码
+  public static bool ParseHotkey(string k, out uint mod, out uint vk) {
+    mod = 0; vk = 0;
+    if (string.IsNullOrEmpty(k)) return false;
+    var parts = k.Split('+');
+    for (int i = 0; i < parts.Length - 1; i++) {
+      if (parts[i] == "Alt") mod |= 1; else if (parts[i] == "Ctrl") mod |= 2; else if (parts[i] == "Shift") mod |= 4; else if (parts[i] == "Win") mod |= 8; else return false;
+    }
+    Keys key;
+    if (!Enum.TryParse(parts[parts.Length - 1], true, out key)) return false;
+    vk = (uint)key;
+    return mod != 0 && vk != 0;
+  }
 
   [STAThread]
   static void Main(string[] args) {
@@ -129,7 +155,84 @@ static class Program {
 }
 
 // ---------- 托盘 + 本地服务 + 窗口管理 ----------
+// 只用来接收全局快捷键消息的隐藏窗口
+class HotkeyWindow : NativeWindow {
+  public Action<int> Pressed;
+  public HotkeyWindow() { CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); }   // HWND_MESSAGE
+  protected override void WndProc(ref Message m) {
+    if (m.Msg == 0x0312) { if (Pressed != null) Pressed(m.WParam.ToInt32()); return; }   // WM_HOTKEY
+    base.WndProc(ref m);
+  }
+}
+
 class LauncherContext : ApplicationContext {
+  [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
+  [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint data, flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Explicit)] struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KEYBDINPUT ki; [FieldOffset(8)] public MOUSEINPUT mi; }   // 64 位布局
+
+  // ---------- 自动截图：游戏窗口在最前面时，每隔几秒按一下玩家设置的截图键 ----------
+  System.Windows.Forms.Timer autoTimer;
+  int lastAutoShot = Environment.TickCount;
+  uint lastFgPid; bool lastFgIsGame;
+  static readonly HashSet<Keys> ExtendedKeys = new HashSet<Keys> {
+    Keys.Insert, Keys.Delete, Keys.Home, Keys.End, Keys.PageUp, Keys.PageDown, Keys.Divide,
+    Keys.Up, Keys.Down, Keys.Left, Keys.Right, Keys.RControlKey, Keys.RMenu, Keys.Apps, Keys.NumLock,
+  };
+
+  bool GameInFront() {
+    uint pid;
+    GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    if (pid == 0) return false;
+    if (pid != lastFgPid) {
+      lastFgPid = pid;
+      try { lastFgIsGame = Process.GetProcessById((int)pid).ProcessName.Equals("EscapeFromTarkov", StringComparison.OrdinalIgnoreCase); }
+      catch { lastFgIsGame = false; }
+    }
+    return lastFgIsGame;
+  }
+
+  void AutoShotTick() {
+    if (server == null) return;
+    bool on; string keyName; int secs;
+    server.AutoShotSettings(out on, out keyName, out secs);
+    if (!on) { server.AutoShotStatus = "off"; return; }
+    if (!GameInFront()) { server.AutoShotStatus = "waiting"; lastAutoShot = Environment.TickCount; return; }   // 切回游戏后等满间隔再按
+    server.AutoShotStatus = "running";
+    if (Environment.TickCount - lastAutoShot < secs * 1000) return;
+    lastAutoShot = Environment.TickCount;
+    Keys key;
+    if (!Enum.TryParse(keyName, out key) || key == Keys.Escape || key == Keys.LButton || key == Keys.RButton || key == Keys.None) return;
+    PressKey(key);
+    server.AutoShotCount++;
+  }
+
+  void PressKey(Keys key) {
+    // 鼠标中键 / 侧键（游戏里可以把截图绑在鼠标上）
+    if (key == Keys.MButton || key == Keys.XButton1 || key == Keys.XButton2) {
+      uint downF = key == Keys.MButton ? 0x20u : 0x80u, upF = key == Keys.MButton ? 0x40u : 0x100u;   // MIDDLEDOWN/UP, XDOWN/XUP
+      uint xb = key == Keys.XButton1 ? 1u : key == Keys.XButton2 ? 2u : 0u;
+      var md = new INPUT { type = 0, mi = new MOUSEINPUT { data = xb, flags = downF } };
+      var mu = new INPUT { type = 0, mi = new MOUSEINPUT { data = xb, flags = upF } };
+      SendInput(2, new[] { md, mu }, Marshal.SizeOf(typeof(INPUT)));
+      return;
+    }
+    ushort vk = (ushort)key;
+    // 截图键的扫描码要特别处理（E0 37）；其他键查系统表
+    ushort scan = key == Keys.PrintScreen ? (ushort)0x37 : (ushort)MapVirtualKey(vk, 0);
+    uint ext = key == Keys.PrintScreen || ExtendedKeys.Contains(key) ? 1u : 0u;   // KEYEVENTF_EXTENDEDKEY
+    var down = new INPUT { type = 1, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = ext } };
+    var up = new INPUT { type = 1, ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = ext | 2 } };   // KEYEVENTF_KEYUP
+    SendInput(2, new[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+  }
+
+  HotkeyWindow hk;
+  Dictionary<string, string> keys = new Dictionary<string, string>();
   NotifyIcon tray;
   LocalServer server;
   MainWindow main;
@@ -142,7 +245,7 @@ class LauncherContext : ApplicationContext {
   static string Flag(string name) { return Path.Combine(Program.DataDir, name); }
 
   public LauncherContext(bool overlayOnly) {
-    foreach (var f in new[] { "start.flag", "stop.flag", "show.flag", "overlay.pid", "launcher.pid" }) Program.TryDelete(Flag(f));
+    foreach (var f in new[] { "start.flag", "stop.flag", "show.flag" }) Program.TryDelete(Flag(f));
     ui = new Control();
     ui.CreateControl();
 
@@ -166,6 +269,12 @@ class LauncherContext : ApplicationContext {
     tray.DoubleClick += (s, e) => ShowMain();
 
     if (!StartServer()) { ExitAll(); return; }
+    hk = new HotkeyWindow { Pressed = OnHotkey };
+    server.HotkeysChanged += () => ui.BeginInvoke((Action)RegisterHotkeys);
+    RegisterHotkeys();
+    autoTimer = new System.Windows.Forms.Timer { Interval = 250 };
+    autoTimer.Tick += (s, e) => AutoShotTick();
+    autoTimer.Start();
 
     timer = new System.Windows.Forms.Timer { Interval = 500 };
     timer.Tick += (s, e) => Tick();
@@ -187,7 +296,7 @@ class LauncherContext : ApplicationContext {
       }));
     };
     if (server.Start()) return true;
-    MessageBox.Show("端口 " + Program.Port + " 被别的程序占用了，本程序没法启动。\n\n如果之前开着旧版本（start.bat 或 node serve.js），请先关掉它再打开。",
+    MessageBox.Show("端口 " + Program.Port + " 被别的程序占用了，本程序没法启动。\n\n请检查是不是已经开着另一个地图程序，关掉后再打开。",
                     Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
     server = null;
     return false;
@@ -211,25 +320,80 @@ class LauncherContext : ApplicationContext {
   void OpenOverlay() {
     if (overlay != null) return;
     overlay = new MiniMapHost(Path.Combine(Program.DataDir, "overlay-window.txt"), tray, server);
-    overlay.FormClosed += (s, e) => { overlay = null; overlayRequestedAt = -1; UpdateMenu(); };
+    overlay.FormClosed += (s, e) => { overlay = null; overlayRequestedAt = -1; RegisterHotkeys(); };
     overlay.Show();
+    RegisterHotkeys();   // 小地图的快捷键只在小地图打开时占用
+  }
+
+  // ---------- 全局快捷键（可以在页面里改，存在 hotkeys.json） ----------
+  void RegisterHotkeys() {
+    if (hk == null || server == null) return;
+    var actions = LocalServer.HotkeyActions;
+    for (int i = 1; i <= actions.Length; i++) UnregisterHotKey(hk.Handle, i);
+    keys = server.Hotkeys();
+    var status = new Dictionary<string, string>();
+    for (int i = 0; i < actions.Length; i++) {
+      string a = actions[i];
+      uint mod, vk;
+      if (keys[a] == "") { status[a] = "off"; continue; }
+      if (!Program.ParseHotkey(keys[a], out mod, out vk)) { status[a] = "fail"; continue; }
+      bool ok = RegisterHotKey(hk.Handle, i + 1, mod | 0x4000, vk);   // MOD_NOREPEAT
+      if (a != "removeWp" && overlay == null) {
+        // 小地图没开：先试注册一下看有没有被别的程序占用，然后放掉
+        if (ok) UnregisterHotKey(hk.Handle, i + 1);
+        status[a] = ok ? "idle" : "fail";
+      } else status[a] = ok ? "ok" : "fail";
+    }
+    lock (server.HotkeyStatus) { server.HotkeyStatus.Clear(); foreach (var kv in status) server.HotkeyStatus[kv.Key] = kv.Value; }
+    if (overlay != null) overlay.SetHotkeyHint(Program.KeyText(keys["lock"]));
     UpdateMenu();
+  }
+
+  void OnHotkey(int id) {
+    var actions = LocalServer.HotkeyActions;
+    if (id < 1 || id > actions.Length) return;
+    string a = actions[id - 1];
+    if (a == "removeWp") { RemoveNextWaypoint(); return; }
+    if (overlay == null) return;
+    if (a == "lock") overlay.ToggleLock();
+    else if (a == "hide") overlay.ToggleHidden();
+    else if (a == "alphaUp") overlay.ChangeAlpha(20);
+    else if (a == "alphaDown") overlay.ChangeAlpha(-20);
+    else if (a == "close") overlay.CloseOverlay();
+  }
+
+  // 移除当前导航的路径点（没在导航就是第一个），并开始导航到下一个。
+  // 在一个页面里执行（主窗口优先），另一个页面马上同步并显示提示。
+  async void RemoveNextWaypoint() {
+    WebView2 mw = main != null && !main.IsDisposed ? main.Web : null;
+    WebView2 ow = overlay != null ? overlay.Web : null;
+    WebView2 first = mw != null && mw.CoreWebView2 != null ? mw : ow;
+    if (first == null || first.CoreWebView2 == null) { tray.ShowBalloonTip(2000, Program.AppName, "先打开主窗口或小地图。", ToolTipIcon.Info); return; }
+    if (overlay != null) overlay.ShowForAWhile(3000);   // “只在截图后显示”时也让小地图露一下脸
+    string msg = "\"\"";
+    try { msg = await first.CoreWebView2.ExecuteScriptAsync("typeof removeNextWaypoint === 'function' ? removeNextWaypoint() : ''"); } catch { }
+    if (first != ow && ow != null && ow.CoreWebView2 != null) {
+      try { await ow.CoreWebView2.ExecuteScriptAsync("typeof showToast === 'function' && (showToast(" + msg + "), setTimeout(loadNav, 300))"); } catch { }
+    }
   }
 
   void UpdateMenu() {
     bool on = overlay != null;
-    overlayItem.Text = on ? "关闭小地图 (Ctrl+Alt+Q)" : "打开小地图";
+    Func<string, string> k = a => keys.ContainsKey(a) && keys[a] != "" ? " (" + Program.KeyText(keys[a]) + ")" : "";
+    overlayItem.Text = on ? "关闭小地图" + k("close") : "打开小地图";
     lockItem.Enabled = hideItem.Enabled = moreItem.Enabled = lessItem.Enabled = on;
-    if (on) {
-      lockItem.Text = (overlay.Locked ? "解锁" : "锁定") + "小地图 (Ctrl+Alt+M)";
-      hideItem.Text = (overlay.Hidden ? "显示" : "隐藏") + "小地图 (Ctrl+Alt+H)";
-    }
+    lockItem.Text = (on && overlay.Locked ? "解锁" : "锁定") + "小地图" + k("lock");
+    hideItem.Text = (on && overlay.Hidden ? "显示" : "隐藏") + "小地图" + k("hide");
+    moreItem.Text = "更不透明" + k("alphaUp");
+    lessItem.Text = "更透明" + k("alphaDown");
   }
 
   void ExitAll() {
     if (exiting) return;
     exiting = true;
     if (timer != null) timer.Stop();
+    if (autoTimer != null) autoTimer.Stop();
+    if (hk != null) { for (int i = 1; i <= LocalServer.HotkeyActions.Length; i++) UnregisterHotKey(hk.Handle, i); hk.DestroyHandle(); hk = null; }
     if (overlay != null) overlay.CloseOverlay();
     if (main != null) main.ForceClose();
     if (server != null) server.Stop();
@@ -245,6 +409,7 @@ class MainWindow : Form {
   readonly string boundsFile = Path.Combine(Program.DataDir, "main-window.txt");
   bool forceClose = false;
   static bool hintShown = false;
+  public WebView2 Web;
 
   public MainWindow(NotifyIcon trayIcon) {
     tray = trayIcon;
@@ -259,6 +424,7 @@ class MainWindow : Form {
     var wv = Program.CreateWebView("/", Color.FromArgb(20, 22, 26));
     wv.Dock = DockStyle.Fill;
     Controls.Add(wv);
+    Web = wv;
     ResizeEnd += (s, e) => SaveBounds();
   }
 
@@ -294,8 +460,6 @@ class MainWindow : Form {
 // ---------- 小地图悬浮窗 ----------
 // 无边框置顶窗口，里面直接是地图页面。锁定后半透明、鼠标点穿。
 class MiniMapHost : Form {
-  [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
-  [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
   [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
   [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
@@ -306,8 +470,7 @@ class MiniMapHost : Form {
   const long WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
   const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20;
   static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-  const int WM_HOTKEY = 0x0312, WM_NCHITTEST = 0x84;
-  const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_NOREPEAT = 0x4000;
+  const int WM_NCHITTEST = 0x84;
   // 解锁时我们自己的拖动条和边框
   const int BAR = 24, EDGE = 6;
 
@@ -324,8 +487,12 @@ class MiniMapHost : Form {
   int lastShotCount, peekUntil;
   bool peekActive = false, visibleNow = true, moving = false;
   // 解锁时多显示一会儿，方便拖到合适的位置
-  void ShowForAWhile(int ms) { int until = Environment.TickCount + ms; if (until - peekUntil > 0) peekUntil = until; ApplyVisibility(); }
+  public void ShowForAWhile(int ms) { int until = Environment.TickCount + ms; if (until - peekUntil > 0) peekUntil = until; ApplyVisibility(); }
 
+  public WebView2 Web { get { return web; } }
+  // 拖动条上显示的“锁定”快捷键（快捷键可以在页面里改）
+  string lockKeyText = "Ctrl+Alt+M";
+  public void SetHotkeyHint(string lockKey) { lockKeyText = lockKey; Invalidate(); }
   public bool Locked { get { return locked; } }
   public bool Hidden { get { return hidden; } }
 
@@ -357,6 +524,11 @@ class MiniMapHost : Form {
 
     timer = new System.Windows.Forms.Timer { Interval = 500 };
     timer.Tick += (s, e) => Tick();
+    if (server != null) server.NewShot += OnNewShot;   // 有新截图马上处理，不等定时器
+  }
+  void OnNewShot() {
+    if (closing || !IsHandleCreated) return;
+    try { BeginInvoke((Action)Tick); } catch { }
   }
 
   protected override bool ShowWithoutActivation { get { return true; } }
@@ -366,13 +538,7 @@ class MiniMapHost : Form {
 
   protected override void OnHandleCreated(EventArgs e) {
     base.OnHandleCreated(e);
-    uint m = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-    RegisterHotKey(Handle, 1, m, (uint)Keys.M);
-    RegisterHotKey(Handle, 2, m, (uint)Keys.H);
-    RegisterHotKey(Handle, 3, m, (uint)Keys.Up);
-    RegisterHotKey(Handle, 4, m, (uint)Keys.Down);
-    RegisterHotKey(Handle, 5, m, (uint)Keys.Q);
-    ApplyMode();
+    ApplyMode();   // 快捷键由 LauncherContext 统一注册
     timer.Start();
   }
 
@@ -380,21 +546,11 @@ class MiniMapHost : Form {
     base.OnShown(e);
     if (!hintShown) {
       hintShown = true;
-      tray.ShowBalloonTip(4000, "塔科夫小地图", "Ctrl+Alt+M 锁定/解锁，Ctrl+Alt+H 隐藏，Ctrl+Alt+↑↓ 透明度，Ctrl+Alt+Q 关闭", ToolTipIcon.Info);
+      tray.ShowBalloonTip(4000, "塔科夫小地图", lockKeyText + " 锁定/解锁。其他快捷键可以在主窗口的“快捷键”里查看和修改。", ToolTipIcon.Info);
     }
   }
 
   protected override void WndProc(ref Message msg) {
-    if (msg.Msg == WM_HOTKEY) {
-      switch (msg.WParam.ToInt32()) {
-        case 1: ToggleLock(); break;
-        case 2: ToggleHidden(); break;
-        case 3: ChangeAlpha(20); break;
-        case 4: ChangeAlpha(-20); break;
-        case 5: CloseOverlay(); break;
-      }
-      return;
-    }
     if (msg.Msg == WM_NCHITTEST && !locked) {
       // 无边框窗口：自己实现拖动条和边缘缩放
       int x = (short)(msg.LParam.ToInt64() & 0xFFFF), y = (short)((msg.LParam.ToInt64() >> 16) & 0xFFFF);
@@ -418,7 +574,7 @@ class MiniMapHost : Form {
     using (var pen = new Pen(Color.FromArgb(214, 178, 94), 2)) gr.DrawRectangle(pen, 1, 1, ClientSize.Width - 2, ClientSize.Height - 2);
     using (var f = new Font("Microsoft YaHei UI", 8.5f))
     using (var br = new SolidBrush(Color.FromArgb(214, 178, 94)))
-      gr.DrawString("拖这里移动 · 拖边缘缩放 · Ctrl+Alt+M 锁定", f, br, EDGE + 2, 4);
+      gr.DrawString("拖这里移动 · 拖边缘缩放 · " + lockKeyText + " 锁定", f, br, EDGE + 2, 4);
   }
 
   void DoLayout() {
@@ -507,8 +663,8 @@ class MiniMapHost : Form {
     if (closing) return;
     closing = true;
     timer.Stop();
+    if (server != null) server.NewShot -= OnNewShot;
     SaveSettings();
-    for (int i = 1; i <= 5; i++) UnregisterHotKey(Handle, i);
     Close();
   }
 }
