@@ -109,6 +109,13 @@
   section.fold:not(.collapsed) > .fold-head .fold-arrow { transform: rotate(90deg); }
   section.fold.collapsed > :not(.fold-head) { display: none !important; }
   section.fold.collapsed { gap: 0; }
+  /* 队友标点：大头针 + 刚标时的脉冲圈 */
+  .ping-icon { cursor: pointer; }
+  .ping-icon svg { filter: drop-shadow(0 0 3px rgba(0,0,0,.9)); position: relative; }
+  .ping-icon svg text { transform: rotate(var(--counter, 0deg)); transform-box: fill-box; transform-origin: center; }
+  .ping-ring { position: absolute; left: -7px; top: -7px; width: 40px; height: 40px; border: 3px solid; border-radius: 50%;
+    animation: pulse 1.2s ease-out infinite; }
+  .ping-icon.leaflet-interactive { pointer-events: auto; }
   /* 指向队友的箭头旁边的距离；地图旋转时反向转回来保持正着读 */
   .tm-dist { font: 700 11px Consolas, "Microsoft YaHei UI", monospace; text-anchor: middle; dominant-baseline: middle;
     paint-order: stroke; stroke: #000; stroke-width: 3px; stroke-linejoin: round;
@@ -201,6 +208,12 @@
     <select id="navSel"></select>
     <label class="check"><input type="checkbox" id="navArrows" checked> 角色周围显示指向箭头（路径点和任务）</label>
     <div class="hint" id="wpHkHint"></div>
+    <span class="lbl" style="margin-top:6px">给队友标点（需要先加入队伍，3 分钟后自动消失）</span>
+    <div class="seg" id="pingSeg">
+      <button data-t="mark">📍 标记</button><button data-t="danger">⚠ 危险</button><button data-t="gather">🚩 集合</button>
+    </div>
+    <button id="pingClear" style="text-align:center">清除我的标点</button>
+    <div class="hint">点上面的按钮，再点地图放标点；也可以 Shift+右键 直接标记。<b>点一下地图上的标点就能移除</b>（自己的标点队友那边也会消失，队友的标点只在你这里隐藏）。游戏里按 Ctrl+Alt+P 在自己的位置标“危险”。</div>
   </section>
 
   <section id="ovSection" style="display:none">
@@ -645,7 +658,8 @@ async function setMap(key, userChose) {
   svgRoot = null; svgGroups = {}; floorTile = null; marker = null; trailLine = null; exLayer = null;
 
   map = L.map("map", {
-    crs: makeCRS(m), minZoom: (m.minZoom ?? 1) - (m.tilePath ? 0 : 1.5), maxZoom: m.maxZoom ?? 6,
+    // 比地图图片自带的最小级别再多缩两级（卫星图会跟着缩小显示，不会消失）
+    crs: makeCRS(m), minZoom: (m.minZoom ?? 1) - (m.tilePath ? 2 : 3.5), maxZoom: m.maxZoom ?? 6,
     zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, attributionControl: true,
   });
   map.attributionControl.setPrefix(false);
@@ -661,7 +675,7 @@ async function setMap(key, userChose) {
   state.floor = "auto";
 
   if (m.tilePath) {
-    L.tileLayer(asset(m.tilePath), { tileSize: m.tileSize || 256, bounds, minZoom: m.minZoom ?? 1, maxZoom: m.maxZoom ?? 6 }).addTo(map);
+    L.tileLayer(asset(m.tilePath), { tileSize: m.tileSize || 256, bounds, minNativeZoom: m.minZoom ?? 1, minZoom: map.getMinZoom(), maxZoom: m.maxZoom ?? 6 }).addTo(map);
   }
   if (m.svgPath) {
     try {
@@ -741,7 +755,7 @@ function applyFloor() {
   if (floorTile) { map.removeLayer(floorTile); floorTile = null; }
   if (layer && layer.tilePath) {
     floorTile = L.tileLayer(asset(layer.tilePath), { tileSize: m.tileSize || 256, bounds: boundsOf(m.bounds),
-      minZoom: m.minZoom ?? 1, maxZoom: m.maxZoom ?? 6 }).addTo(map);
+      minNativeZoom: m.minZoom ?? 1, minZoom: map.getMinZoom(), maxZoom: m.maxZoom ?? 6 }).addTo(map);
   }
   if (state.floor === "auto") {
     $("floorSel").options[0].text = "楼层：按高度自动" + (layer ? "（" + layer.name + "）" : "");
@@ -1207,6 +1221,7 @@ function setAdding(on) {
   $("map").classList.toggle("adding", on);
 }
 function onMapClick(e, direct) {
+  if (window.teamHandleMapClick && teamHandleMapClick(e, direct)) return;   // 给队友标点
   if (!addingWp && !direct) return;
   if (OVERLAY && ov.rotate) { alert("地图旋转时没法准确放点，请在主页面添加路径点。"); setAdding(false); return; }
   addWaypoint(e.latlng.lng, e.latlng.lat);   // 地图坐标: lat = z, lng = x
@@ -1757,7 +1772,7 @@ if (!OVERLAY) {
 /* ---------- 快捷键设置（程序注册成全局快捷键，游戏里也能用） ---------- */
 {
   $("hkSection").style.display = "";
-  const HK_ORDER = ["removeWp", "lock", "hide", "alphaUp", "alphaDown", "close"];
+  const HK_ORDER = ["removeWp", "pingHere", "lock", "hide", "alphaUp", "alphaDown", "close"];
   const HK_STATUS = { ok: ["ok", "已生效"], idle: ["", "小地图打开时生效"], fail: ["bad", "被别的程序占用了，换一个组合键"], off: ["", "未设置"] };
   let hk = null, capturing = null;
   const keyText = (k) => {

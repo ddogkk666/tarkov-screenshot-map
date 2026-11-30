@@ -338,7 +338,7 @@ class LauncherContext : ApplicationContext {
       if (keys[a] == "") { status[a] = "off"; continue; }
       if (!Program.ParseHotkey(keys[a], out mod, out vk)) { status[a] = "fail"; continue; }
       bool ok = RegisterHotKey(hk.Handle, i + 1, mod | 0x4000, vk);   // MOD_NOREPEAT
-      if (a != "removeWp" && overlay == null) {
+      if (a != "removeWp" && a != "pingHere" && overlay == null) {
         // 小地图没开：先试注册一下看有没有被别的程序占用，然后放掉
         if (ok) UnregisterHotKey(hk.Handle, i + 1);
         status[a] = ok ? "idle" : "fail";
@@ -353,7 +353,8 @@ class LauncherContext : ApplicationContext {
     var actions = LocalServer.HotkeyActions;
     if (id < 1 || id > actions.Length) return;
     string a = actions[id - 1];
-    if (a == "removeWp") { RemoveNextWaypoint(); return; }
+    if (a == "removeWp") { RunInPage("typeof removeNextWaypoint === 'function' ? removeNextWaypoint() : ''", "setTimeout(loadNav, 300)"); return; }
+    if (a == "pingHere") { RunInPage("typeof teamPingHere === 'function' ? teamPingHere() : ''", "0"); return; }
     if (overlay == null) return;
     if (a == "lock") overlay.ToggleLock();
     else if (a == "hide") overlay.ToggleHidden();
@@ -362,18 +363,18 @@ class LauncherContext : ApplicationContext {
     else if (a == "close") overlay.CloseOverlay();
   }
 
-  // 移除当前导航的路径点（没在导航就是第一个），并开始导航到下一个。
-  // 在一个页面里执行（主窗口优先），另一个页面马上同步并显示提示。
-  async void RemoveNextWaypoint() {
+  // 快捷键要在页面里做的事（移除下一个路径点、在自己位置标点）：在一个页面里执行（主窗口优先），
+  // 它返回的提示文字也在小地图上显示，afterInOther 是小地图页面接着要做的事（比如马上同步路径点）。
+  async void RunInPage(string script, string afterInOther) {
     WebView2 mw = main != null && !main.IsDisposed ? main.Web : null;
     WebView2 ow = overlay != null ? overlay.Web : null;
     WebView2 first = mw != null && mw.CoreWebView2 != null ? mw : ow;
     if (first == null || first.CoreWebView2 == null) { tray.ShowBalloonTip(2000, Program.AppName, "先打开主窗口或小地图。", ToolTipIcon.Info); return; }
     if (overlay != null) overlay.ShowForAWhile(3000);   // “只在截图后显示”时也让小地图露一下脸
     string msg = "\"\"";
-    try { msg = await first.CoreWebView2.ExecuteScriptAsync("typeof removeNextWaypoint === 'function' ? removeNextWaypoint() : ''"); } catch { }
+    try { msg = await first.CoreWebView2.ExecuteScriptAsync(script); } catch { }
     if (first != ow && ow != null && ow.CoreWebView2 != null) {
-      try { await ow.CoreWebView2.ExecuteScriptAsync("typeof showToast === 'function' && (showToast(" + msg + "), setTimeout(loadNav, 300))"); } catch { }
+      try { await ow.CoreWebView2.ExecuteScriptAsync("typeof showToast === 'function' && (showToast(" + msg + "), " + afterInOther + ")"); } catch { }
     }
   }
 
@@ -508,7 +509,7 @@ class MiniMapHost : Form {
     DoubleBuffered = true;
     var wa = Screen.PrimaryScreen.WorkingArea;
     Bounds = new Rectangle(wa.Right - 420, wa.Top + 40, 400, 360);
-    MinimumSize = new Size(160, 140);
+    MinimumSize = new Size(100, 80);   // 可以拖得很小，只看角色附近一小块
     LoadSettings();
     // 刚打开时先显示一会儿（解锁状态多给点时间拖到合适位置），之后再按“只在截图后显示”隐藏
     peekUntil = Environment.TickCount + (locked ? 3000 : 10000);

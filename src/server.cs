@@ -589,14 +589,15 @@ class LocalServer {
   }
 
   // ---------- 快捷键（存在 hotkeys.json，由程序主体注册成全局快捷键） ----------
-  public static readonly string[] HotkeyActions = { "lock", "hide", "alphaUp", "alphaDown", "close", "removeWp" };
+  public static readonly string[] HotkeyActions = { "lock", "hide", "alphaUp", "alphaDown", "close", "removeWp", "pingHere" };
   public static readonly Dictionary<string, string> HotkeyNames = new Dictionary<string, string> {
     { "lock", "锁定/解锁小地图" }, { "hide", "隐藏/显示小地图" }, { "alphaUp", "小地图更不透明" },
     { "alphaDown", "小地图更透明" }, { "close", "关闭小地图" }, { "removeWp", "移除下一个路径点" },
+    { "pingHere", "在我的位置给队友标“危险”" },
   };
   static readonly Dictionary<string, string> HotkeyDefaults = new Dictionary<string, string> {
     { "lock", "Ctrl+Alt+M" }, { "hide", "Ctrl+Alt+H" }, { "alphaUp", "Ctrl+Alt+Up" },
-    { "alphaDown", "Ctrl+Alt+Down" }, { "close", "Ctrl+Alt+Q" }, { "removeWp", "Ctrl+Alt+D" },
+    { "alphaDown", "Ctrl+Alt+Down" }, { "close", "Ctrl+Alt+Q" }, { "removeWp", "Ctrl+Alt+D" }, { "pingHere", "Ctrl+Alt+P" },
   };
   static readonly Regex ReHotkey = new Regex(@"^((Ctrl|Alt|Shift|Win)\+){1,4}([A-Z]|D[0-9]|F([1-9]|1[0-9]|2[0-4])|Up|Down|Left|Right|NumPad[0-9]|Home|End|Insert|Delete|PageUp|PageDown|Space)$");
   // 必须带 Ctrl 或 Alt，免得抢走游戏里的普通按键

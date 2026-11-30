@@ -21,7 +21,7 @@
   const ROLE = TEST ? "test" : OVERLAY ? "overlay" : "main";
   const enc = new TextEncoder(), dec = new TextDecoder();
 
-  const team = { cfg: null, owner: false, run: null, peers: new Map(), view: [], status: null, lastPos: null, lastPosS: 0 };
+  const team = { cfg: null, owner: false, run: null, peers: new Map(), view: [], status: null, lastPos: null, lastPosS: 0, pings: new Map() };
 
   function rndHex(bytes) { return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join(""); }
   const okColor = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : "";
@@ -184,7 +184,10 @@
   function sendHi(ask) {
     const run = team.run;
     if (!run) return;
-    publish(run, { k: "hi", ask: !!ask, pos: team.lastPos, s: team.lastPosS });
+    // 心跳里带上自己还没过期的标点，后加入的队友也能看到
+    const mine = [...team.pings.values()].filter((p) => p.from === run.myId && pingAlive(p))
+      .slice(-10).map((p) => ({ id: p.id, map: p.map, x: p.x, z: p.z, type: p.type, age: Date.now() - p.at }));
+    publish(run, { k: "hi", ask: !!ask, pos: team.lastPos, s: team.lastPosS, pings: mine });
   }
   const dcOpen = (p) => p.dc && p.dc.readyState === "open";
   function sendPos() {
@@ -240,8 +243,109 @@
       }
     }
     if (m.k === "sig" && m.to === run.myId && !viaPeer) onSig(run, peer, m);
+    // 标点：新的标点 / 心跳里带的标点 / 对方清除自己的标点
+    if (m.k === "ping" && m.p) addPing(peer, m.p, true);
+    if (m.k === "hi" && Array.isArray(m.pings)) for (const p of m.pings.slice(0, 10)) addPing(peer, p, false);
+    if (m.k === "unping" && Array.isArray(m.ids)) {
+      let changed = false;
+      for (const id of m.ids.slice(0, 20)) { const p = team.pings.get(id); if (p && p.from === peer.id) { team.pings.delete(id); changed = true; } }
+      if (changed) pingsChanged();
+    }
     maybeConnect(peer);
     render();
+  }
+
+  /* ---------- 标点：给队友标位置（标记 / 危险 / 集合），3 分钟后自动消失 ---------- */
+  const PING_TTL = 180000;
+  const PING_TYPES = { mark: { name: "标记", glyph: "●" }, danger: { name: "危险", glyph: "!" }, gather: { name: "集合", glyph: "⚑" } };
+  const pingAlive = (p) => Date.now() - p.at < PING_TTL;
+  function addPing(peer, p, live) {
+    if (!p || typeof p.id !== "string" || !/^[0-9a-f]{6,16}$/.test(p.id) || team.pings.has(p.id)) return;
+    if (typeof p.map !== "string" || !/^[a-z0-9-]{1,40}$/.test(p.map) || !fin(p.x, 1e5) || !fin(p.z, 1e5) || !PING_TYPES[p.type]) return;
+    const age = Math.max(0, Math.min(PING_TTL, Number(p.age) || 0));
+    if (age >= PING_TTL) return;
+    team.pings.set(p.id, { id: p.id, from: peer.id, name: peer.name, color: peer.color, map: p.map, x: p.x, z: p.z, type: p.type, at: Date.now() - age });
+    pingsChanged();
+    if (live && window.showToast) showToast(`${peer.name} 标了一个点：${PING_TYPES[p.type].name}` + (geo(p.map) !== geo(state.mapKey) ? `（在${shortMap(p.map)}）` : ""));
+  }
+  // 自己的标点：负责联网的页面直接发；另一个窗口通过本地存储交给它发
+  function sendOwnPing(p) {
+    const run = team.run;
+    if (!run || !run.key) return false;
+    team.pings.set(p.id, { ...p, from: run.myId, mine: true, name: TEST || (team.cfg && team.cfg.name) || "我", color: myColorCfg() || "#d6b25e", at: Date.now() });
+    publish(run, { k: "ping", p: { id: p.id, map: p.map, x: p.x, z: p.z, type: p.type, age: 0 } });
+    pingsChanged();
+    return true;
+  }
+  function clearOwnPings() {
+    const run = team.run;
+    if (!run) return;
+    const ids = [...team.pings.values()].filter((p) => p.from === run.myId).map((p) => p.id);
+    for (const id of ids) team.pings.delete(id);
+    if (ids.length) { publish(run, { k: "unping", ids }); pingsChanged(); }
+  }
+  function placePing(type, x, z) {
+    if (!team.cfg || !team.cfg.on) { if (window.showToast) showToast("先在“队友共享位置”里加入队伍，才能给队友标点"); return "没有加入队伍"; }
+    const p = { id: rndHex(6), map: state.mapKey, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, type };
+    if (!(team.owner && sendOwnPing(p))) {
+      const box = readJSON("pingOutbox", []);
+      box.push({ ...p, ts: Date.now() });
+      localStorage.setItem("pingOutbox", JSON.stringify(box.slice(-10)));
+    }
+    const msg = `已标点：${PING_TYPES[type].name}，队友能看到`;
+    if (window.showToast) showToast(msg);
+    return msg;
+  }
+  const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } };
+  // 负责联网的页面：把另一个窗口放进“发件箱”的标点发出去
+  function flushOutbox() {
+    if (!team.owner) return;
+    const box = readJSON("pingOutbox", []);
+    if (!box.length) return;
+    localStorage.setItem("pingOutbox", "[]");
+    for (const item of box) {
+      if (Date.now() - item.ts > 30000) continue;
+      if (item.clear) clearOwnPings();
+      else if (item.unping) removeOwnPing(item.unping);
+      else if (PING_TYPES[item.type]) sendOwnPing({ id: item.id, map: item.map, x: item.x, z: item.z, type: item.type });
+    }
+  }
+  // 当前有效的标点：负责联网的页面用自己收到的，另一个窗口读本地存储里的副本
+  function activePings() {
+    const list = team.owner ? [...team.pings.values()] : readJSON("teamPingsView", []);
+    const hidden = new Set(readJSON("pingHidden", []));   // 自己点掉的队友标点
+    return list.filter((p) => pingAlive(p) && !hidden.has(p.id));
+  }
+  function removeOwnPing(id) {
+    const run = team.run, p = team.pings.get(id);
+    if (!run || !p || !p.mine) return;
+    team.pings.delete(id);
+    publish(run, { k: "unping", ids: [id] });
+    pingsChanged();
+  }
+  // 点地图上的标点：自己的标点直接删掉（队友那边也消失）；队友的标点只在自己这里隐藏
+  function removePing(p) {
+    if (p.mine) {
+      if (team.owner && team.run) removeOwnPing(p.id);
+      else {
+        const box = readJSON("pingOutbox", []);
+        box.push({ unping: p.id, ts: Date.now() });
+        localStorage.setItem("pingOutbox", JSON.stringify(box.slice(-10)));
+      }
+      showToast("已移除你的标点");
+    } else {
+      const hidden = readJSON("pingHidden", []);
+      hidden.push(p.id);
+      localStorage.setItem("pingHidden", JSON.stringify(hidden.slice(-50)));
+      showToast(`已隐藏 ${p.name} 的标点（只在你这里）`);
+    }
+    drawPings(true);
+  }
+  let pingSig = "";
+  function pingsChanged() {
+    for (const [id, p] of team.pings) if (!pingAlive(p)) team.pings.delete(id);
+    if (team.owner) localStorage.setItem("teamPingsView", JSON.stringify([...team.pings.values()]));
+    drawPings();
   }
 
   /* ---------- WebRTC 直连 ---------- */
@@ -341,6 +445,7 @@
       if (!team.owner) { team.view = (r.peers || []).filter((p) => p && typeof p.id === "string"); team.status = r.status; }
       fillForm();
       render();
+      if (team.owner && team.run && team.run.key) flushOutbox();   // 另一个窗口标的点由这里发出去
     } catch { } finally { syncing = false; }
   }
 
@@ -461,13 +566,80 @@
       html: `<svg width="1" height="1" style="position:absolute;left:0;top:0">${parts.join("")}</svg>` }), interactive: false, zIndexOffset: 880 }).addTo(teamLayer);
   }
   // 换地图、自己位置变了之后重画。同一张地图上会先清掉旧的标记和箭头（换了地图时旧图层随旧地图一起没了）
-  window.drawTeam = () => drawTeam();
+  window.drawTeam = () => { drawTeam(); drawPings(true); };
+
+  // 标点画在地图上：标点人的颜色做成大头针，里面是类型符号；刚标的 15 秒内有一圈脉冲
+  let pingLayer = null, pingLayerMap = null;
+  function drawPings(force) {
+    if (!map) return;
+    const list = activePings().filter((p) => geo(p.map) === geo(state.mapKey));
+    const sig = JSON.stringify(list.map((p) => [p.id, Math.floor((Date.now() - p.at) / 5000)])) + $("lblTeam").checked;
+    if (!force && sig === pingSig && pingLayer && pingLayerMap === map) return;
+    pingSig = sig;
+    if (pingLayer && pingLayerMap === map) pingLayer.clearLayers();
+    else { pingLayer = L.layerGroup().addTo(map); pingLayerMap = map; }
+    const showName = $("lblTeam").checked;
+    for (const p of list) {
+      const t = PING_TYPES[p.type], fresh = Date.now() - p.at < 15000;
+      const icon = L.divIcon({ className: "ping-icon", iconSize: [26, 34], iconAnchor: [13, 33],
+        html: (fresh ? `<div class="ping-ring" style="border-color:${p.color}"></div>` : "") +
+          `<svg width="26" height="34" viewBox="-13 -13 26 34"><path d="M0 20 C-3 12 -11 6 -11 -1 A11 11 0 1 1 11 -1 C11 6 3 12 0 20 Z" fill="${p.color}" stroke="#111" stroke-width="1.6"/>` +
+          `<circle r="7" fill="#111" opacity=".55"/><text y="4" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Microsoft YaHei UI,sans-serif">${t.glyph}</text></svg>` });
+      L.marker(toLatLng(p.x, p.z), { icon, interactive: true, zIndexOffset: 950, title: p.mine ? "点一下移除这个标点" : "点一下隐藏这个标点" })
+        .bindTooltip(`<span class="lbl-in" style="border:1px solid ${p.color}">${esc(p.name)} · ${t.name} · ${ago(p.at)}</span>`,
+          { permanent: showName, direction: "top", offset: [0, -30], className: "ex-label" })
+        .on("click", () => removePing(p))
+        .addTo(pingLayer);
+    }
+  }
+  setInterval(() => { if (team.owner) pingsChanged(); else drawPings(); }, 5000);   // 过期的标点消失，“几秒前”刷新
+
+  // 给页面用：点地图放标点（选了标点类型，或者 Shift+右键）
+  let pingMode = null;
+  function setPingMode(t) {
+    pingMode = t;
+    for (const b of $("pingSeg").children) b.classList.toggle("on", b.dataset.t === t);
+    $("map").classList.toggle("adding", !!t);
+  }
+  window.teamHandleMapClick = (e, direct) => {
+    const shift = e.originalEvent && e.originalEvent.shiftKey;
+    if (!pingMode && !(direct && shift)) return false;
+    if (OVERLAY && ov.rotate) { showToast("地图旋转时没法准确放点，请在主窗口标点"); setPingMode(null); return true; }
+    placePing(pingMode || "mark", e.latlng.lng, e.latlng.lat);   // 地图坐标：lat = z，lng = x
+    setPingMode(null);
+    return true;
+  };
+  // 快捷键：在自己的位置标“危险”（游戏里没法点地图时用）
+  window.teamPingHere = () => {
+    const me = playerHere();
+    if (!me) { const m = "还没有你在这张图上的位置，先按截图键"; showToast(m); return m; }
+    return placePing("danger", me.x, me.z);
+  };
+  for (const b of $("pingSeg").children) b.onclick = () => { setPingMode(pingMode === b.dataset.t ? null : b.dataset.t); b.blur(); };
+  $("pingClear").onclick = () => {
+    if (team.owner && team.run) clearOwnPings();
+    else {
+      const box = readJSON("pingOutbox", []);
+      box.push({ clear: true, ts: Date.now() });
+      localStorage.setItem("pingOutbox", JSON.stringify(box.slice(-10)));
+    }
+    showToast("已清除你的标点");
+  };
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pingMode) setPingMode(null); });
+  window.addEventListener("storage", (e) => {
+    if (e.key === "pingOutbox") flushOutbox();
+    else if ((e.key === "teamPingsView" && !team.owner) || e.key === "pingHidden") drawPings(true);
+  });
   // 小地图顶部的提示：同一张图上的队友，按距离排（开关在“游戏内小地图”里）
   window.teamHudRows = (me) => {
     if (!me) return [];
-    return team.view.filter((p) => p.pos && geo(p.pos.map) === geo(state.mapKey))
-      .map((p) => ({ name: p.name, color: p.color, d: Math.hypot(p.pos.x - me.x, p.pos.z - me.z), dir: relDir(me, p.pos.x, p.pos.z) }))
-      .sort((a, b) => a.d - b.d).slice(0, 4);
+    const mates = team.view.filter((p) => p.pos && geo(p.pos.map) === geo(state.mapKey))
+      .map((p) => ({ name: p.name, color: p.color, d: Math.hypot(p.pos.x - me.x, p.pos.z - me.z), dir: relDir(me, p.pos.x, p.pos.z) }));
+    // 标点也列出来：“⚠ 林金的危险 120m 右前”
+    const pings = activePings().filter((p) => geo(p.map) === geo(state.mapKey))
+      .map((p) => ({ name: `${PING_TYPES[p.type].glyph} ${p.name}的${PING_TYPES[p.type].name}`, color: p.color,
+        d: Math.hypot(p.x - me.x, p.z - me.z), dir: relDir(me, p.x, p.z) }));
+    return [...mates.sort((a, b) => a.d - b.d).slice(0, 4), ...pings.sort((a, b) => a.d - b.d).slice(0, 3)];
   };
   // “角色周围的箭头”和“箭头旁的距离”两个开关，主窗口和小地图同步
   for (const id of ["teamArrows", "teamArrowDist"]) {
