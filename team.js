@@ -417,9 +417,10 @@
 
   let teamLayer = null, teamLayerMap = null;
   function teamIcon(color, deg, stale) {
+    const d = Math.round(36 * sz("team"));   // 大小在“自定义外观”的“队友”一行里调
     return L.divIcon({
-      className: "player-icon" + (stale ? " stale" : ""), iconSize: [36, 36], iconAnchor: [18, 18],
-      html: `<div class="wrap" style="width:36px;height:36px"><svg width="36" height="36" viewBox="-18 -18 36 36" style="transform:rotate(${deg}deg)">
+      className: "player-icon" + (stale ? " stale" : ""), iconSize: [d, d], iconAnchor: [d / 2, d / 2],
+      html: `<div class="wrap" style="width:${d}px;height:${d}px"><svg width="${d}" height="${d}" viewBox="-18 -18 36 36" style="transform:rotate(${deg}deg)">
         <path d="M -5 -13 L 16 0 L -5 13 Z" fill="${color}" fill-opacity=".25"/>
         <circle r="6" fill="${color}" stroke="#111" stroke-width="2"/>
         <path d="M 7 -4 L 14 0 L 7 4 Z" fill="${color}" stroke="#111" stroke-width="1.2"/></svg></div>`,
@@ -433,9 +434,11 @@
       if (!p.pos || geo(p.pos.map) !== geo(state.mapKey)) continue;
       const stale = Date.now() - p.posAt > 5 * 60 * 1000;
       const deg = p.pos.qw || p.pos.qx || p.pos.qy || p.pos.qz ? headingDeg(p.pos) : 0;
-      L.marker(toLatLng(p.pos.x, p.pos.z), { icon: teamIcon(p.color, deg, stale), interactive: false, zIndexOffset: 900 })
-        .bindTooltip(`<span class="lbl-in" style="border:1px solid ${p.color}">${esc(p.name)} · ${ago(p.posAt)}</span>`,
-          { permanent: true, direction: "top", offset: [0, -12], className: "ex-label" })
+      // 名字一直显示，或者（“队友”名称开关关掉时）鼠标移上去才显示
+      const showName = $("lblTeam").checked;
+      L.marker(toLatLng(p.pos.x, p.pos.z), { icon: teamIcon(p.color, deg, stale), interactive: !showName, zIndexOffset: 900 })
+        .bindTooltip(`<span class="lbl-in" style="border:1px solid ${p.color};font-size:${STYLE.team.f}px">${esc(p.name)} · ${ago(p.posAt)}</span>`,
+          { permanent: showName, direction: "top", offset: [0, -12 * sz("team")], className: "ex-label" })
         .addTo(teamLayer);
     }
     // 角色周围一圈指向队友的箭头，箭头外面写距离（队友不在屏幕里也能知道在哪边、多远）
@@ -451,24 +454,28 @@
       const a = Math.atan2(q.y - p0.y, q.x - p0.x);
       const R = 50, tx = Math.cos(a) * (R + 22), ty = Math.sin(a) * (R + 22);
       parts.push(`<g transform="rotate(${(a * 180 / Math.PI).toFixed(1)})"><path d="M${R + 9} 0 L${R - 3} -7 L${R} 0 L${R - 3} 7 Z" fill="${p.color}" stroke="#111" stroke-width="1.2"/></g>` +
-        `<text class="tm-dist" x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" fill="${p.color}">${Math.round(d)}m</text>`);
+        ($("teamArrowDist").checked ? `<text class="tm-dist" x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" fill="${p.color}">${Math.round(d)}m</text>` : ""));
     }
     if (!parts.length) return;
     L.marker(toLatLng(me.x, me.z), { icon: L.divIcon({ className: "ring-icon", iconSize: [0, 0], iconAnchor: [0, 0],
       html: `<svg width="1" height="1" style="position:absolute;left:0;top:0">${parts.join("")}</svg>` }), interactive: false, zIndexOffset: 880 }).addTo(teamLayer);
   }
-  window.drawTeam = () => { teamLayer = null; drawTeam(); };   // 换地图、自己位置变了之后重画
-  // 小地图顶部的提示：同一张图上的队友，按距离排
+  // 换地图、自己位置变了之后重画。同一张地图上会先清掉旧的标记和箭头（换了地图时旧图层随旧地图一起没了）
+  window.drawTeam = () => drawTeam();
+  // 小地图顶部的提示：同一张图上的队友，按距离排（开关在“游戏内小地图”里）
   window.teamHudRows = (me) => {
-    if (!$("teamArrows").checked || !me) return [];
+    if (!me) return [];
     return team.view.filter((p) => p.pos && geo(p.pos.map) === geo(state.mapKey))
       .map((p) => ({ name: p.name, color: p.color, d: Math.hypot(p.pos.x - me.x, p.pos.z - me.z), dir: relDir(me, p.pos.x, p.pos.z) }))
       .sort((a, b) => a.d - b.d).slice(0, 4);
   };
-  $("teamArrows").checked = localStorage.getItem("teamArrows") !== "0";
-  $("teamArrows").onchange = () => { localStorage.setItem("teamArrows", $("teamArrows").checked ? "1" : "0"); window.drawTeam(); render(); };
+  // “角色周围的箭头”和“箭头旁的距离”两个开关，主窗口和小地图同步
+  for (const id of ["teamArrows", "teamArrowDist"]) {
+    $(id).checked = localStorage.getItem(id) !== "0";
+    $(id).onchange = () => { localStorage.setItem(id, $(id).checked ? "1" : "0"); window.drawTeam(); };
+  }
   window.addEventListener("storage", (e) => {
-    if (e.key === "teamArrows") { $("teamArrows").checked = e.newValue !== "0"; window.drawTeam(); }
+    if (e.key === "teamArrows" || e.key === "teamArrowDist") { $(e.key).checked = e.newValue !== "0"; window.drawTeam(); }
   });
   setInterval(() => { lastDrawn = ""; render(); }, 15000);   // 刷新“几分钟前”
 

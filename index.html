@@ -242,7 +242,8 @@
     <button id="teamToggle" class="primary">加入队伍</button>
     <div class="status"><span class="dot" id="teamDot"></span><span id="teamStatus">未加入</span></div>
     <div class="near" id="teamList"></div>
-    <label class="check"><input type="checkbox" id="teamArrows" checked> 显示队友的方向和距离（角色周围的箭头、小地图顶部）</label>
+    <label class="check"><input type="checkbox" id="teamArrows" checked> 角色周围显示指向队友的箭头</label>
+    <label class="check" style="padding-left:22px"><input type="checkbox" id="teamArrowDist" checked> 箭头旁边显示距离</label>
     <div class="hint">只在你按截图键时发送位置，内容用密码加密。地图上显示每个队友最近一次截图时的位置和朝向。</div>
     <details>
       <summary>中转服务器（一般不用改）</summary>
@@ -287,9 +288,12 @@
   </section>
 
   <section>
-    <span class="lbl">撤离点</span>
-    <div class="seg" id="factionSeg">
-      <button data-f="pmc">PMC</button><button data-f="scav">Scav</button><button data-f="all">全部</button>
+    <span class="lbl">地图显示</span>
+    <div class="row" style="align-items:center">
+      <span class="hint" style="flex:none">撤离点阵营</span>
+      <div class="seg" id="factionSeg" style="flex:1">
+        <button data-f="pmc">PMC</button><button data-f="scav">Scav</button><button data-f="all">全部</button>
+      </div>
     </div>
     <label class="check"><input type="checkbox" id="showEx" checked> 显示撤离点</label>
     <label class="check"><input type="checkbox" id="showTr" checked> 显示转图点</label>
@@ -297,6 +301,34 @@
     <label class="check"><input type="checkbox" id="showLocks"> 显示上锁的门（标钥匙名）</label>
     <label class="check"><input type="checkbox" id="showSwitches" checked> 显示电闸 / 开关</label>
     <label class="check"><input type="checkbox" id="showBtr" checked> 显示 BTR 停靠站</label>
+    <label class="check"><input type="checkbox" id="showBoss" checked> 显示 Boss 刷新点（带刷新概率）</label>
+    <div class="hint" id="roamHint" style="padding-left:22px;display:none"></div>
+    <label class="check"><input type="checkbox" id="showHazards" checked> 显示危险区域（雷区 / 狙击手区域）</label>
+    <label class="check"><input type="checkbox" id="showPmcSpawns"> 显示 PMC 出生点</label>
+    <label class="check"><input type="checkbox" id="showScavSpawns"> 显示 Scav 出生点</label>
+    <label class="check"><input type="checkbox" id="showGuns"> 显示固定机枪 / 榴弹发射器</label>
+    <span class="lbl" style="margin-top:6px">战利品 · 高级容器（位置固定，每局都在）</span>
+    <div class="lblgrid">
+      <label class="check"><input type="checkbox" id="lootSafe"> 保险箱</label>
+      <label class="check"><input type="checkbox" id="lootPc"> 电脑机箱</label>
+      <label class="check"><input type="checkbox" id="lootTech"> 技术物资箱</label>
+      <label class="check"><input type="checkbox" id="lootMed"> 医疗箱</label>
+      <label class="check"><input type="checkbox" id="lootCache"> 埋藏物资</label>
+      <label class="check"><input type="checkbox" id="lootRation"> 配给箱</label>
+      <label class="check"><input type="checkbox" id="lootWeapon"> 武器箱</label>
+    </div>
+    <span class="lbl" style="margin-top:4px">战利品 · 高价值物品（10 万卢布以上，可能刷新的位置）</span>
+    <div class="lblgrid">
+      <label class="check" title="红卡、绿卡、蓝卡、黑卡、实验室门禁卡"><input type="checkbox" id="lootVCard"> 门禁卡</label>
+      <label class="check" title="各地图的贵重钥匙"><input type="checkbox" id="lootVKey"> 钥匙</label>
+      <label class="check" title="显卡、Tetriz、VPX 等"><input type="checkbox" id="lootVElec"> 显卡/电子</label>
+      <label class="check" title="比特币等贵重品"><input type="checkbox" id="lootVBtc"> 比特币</label>
+      <label class="check" title="LEDX、除颤器、高级针剂"><input type="checkbox" id="lootVMed"> 医疗</label>
+      <label class="check" title="情报、蓝色文件夹等"><input type="checkbox" id="lootVInfo"> 情报/文件</label>
+      <label class="check" title="钥匙箱、文件包等收纳容器"><input type="checkbox" id="lootVCase"> 收纳箱</label>
+      <label class="check" title="海报、燃料桶、私酒等"><input type="checkbox" id="lootVOther"> 其他</label>
+    </div>
+    <div class="hint">战利品只是可能刷新的位置，不代表这局一定有东西。价格是生成数据时的跳蚤市场均价。</div>
     <span class="lbl" style="margin-top:4px">在地图上直接显示名称（不勾时鼠标移上去才显示）</span>
     <div class="lblgrid">
       <label class="check"><input type="checkbox" id="lblEx" checked> 撤离点</label>
@@ -305,7 +337,15 @@
       <label class="check"><input type="checkbox" id="lblBtr" checked> BTR</label>
       <label class="check"><input type="checkbox" id="lblTasks" checked> 任务</label>
       <label class="check"><input type="checkbox" id="lblWp" checked> 路径点</label>
+      <label class="check"><input type="checkbox" id="lblBoss" checked> Boss</label>
+      <label class="check"><input type="checkbox" id="lblGuns" checked> 固定武器</label>
+      <label class="check"><input type="checkbox" id="lblLoot"> 战利品</label>
+      <label class="check"><input type="checkbox" id="lblTeam" checked> 队友</label>
     </div>
+    <span class="lbl" style="margin-top:4px">小地图顶部显示（全部不勾就没有顶部信息）</span>
+    <label class="check"><input type="checkbox" id="hudTitle" checked> 地图名和截图时间</label>
+    <label class="check"><input type="checkbox" id="hudEx" checked> 最近的撤离点和距离</label>
+    <label class="check"><input type="checkbox" id="hudTeam" checked> 队友的方向和距离</label>
     <div class="hint">
       <span class="sw" id="lgPmc"></span> PMC
       <span class="sw" id="lgScav" style="margin-left:8px"></span> Scav
@@ -414,9 +454,21 @@ const EXTRACTS = window.TARKOV_EXTRACTS || {};
 const STYLE_KINDS = [   // [类型, 名字, 默认颜色, 默认文字大小]
   ["pmc", "PMC 撤离点", "#6fbf73", 12], ["scav", "Scav 撤离点", "#5ea8e0", 12], ["shared", "共用/合作撤离点", "#c58be0", 12],
   ["transit", "转图点", "#e0a040", 12], ["lock", "上锁的门", "#d6b25e", 11], ["switch", "电闸 / 开关", "#f2d14b", 12],
-  ["btr", "BTR 停靠站", "#9fb7ff", 12], ["task", "任务", "#ff7eb6", 12], ["wp", "路径点", "#5ee0d0", 12], ["place", "地名", "#ffffff", 12.5],
+  ["btr", "BTR 停靠站", "#9fb7ff", 12], ["boss", "Boss 刷新点", "#ff5252", 12], ["hazard", "危险区域", "#ff6e40", 12],
+  ["pmcSpawn", "PMC 出生点", "#00e5ff", 11], ["scavSpawn", "Scav 出生点", "#ffab40", 11], ["gun", "固定武器", "#cfd8dc", 11],
+  ["task", "任务", "#ff7eb6", 12], ["wp", "路径点", "#5ee0d0", 12], ["place", "地名", "#ffffff", 12.5],
+  ["team", "队友", "#ffffff", 12],   // 颜色由每个队友自己选，这里只调大小和字号
+  // 以 # 开头的是表格里的小标题
+  ["#c", "战利品 · 高级容器"],
+  ["c_safe", "保险箱", "#ffd54f", 11], ["c_pc", "电脑机箱", "#4fc3f7", 11], ["c_tech", "技术物资箱", "#81c784", 11],
+  ["c_med", "医疗箱", "#ef5350", 11], ["c_cache", "埋藏物资", "#bcaaa4", 11], ["c_ration", "配给箱", "#ffb74d", 11],
+  ["c_weapon", "武器箱", "#90a4ae", 11],
+  ["#v", "战利品 · 高价值物品"],
+  ["v_card", "门禁卡", "#e040fb", 11], ["v_key", "钥匙", "#fff176", 11], ["v_elec", "显卡/电子", "#18ffff", 11],
+  ["v_btc", "比特币", "#ffab00", 11], ["v_med", "医疗", "#ff5252", 11], ["v_info", "情报/文件", "#b2ff59", 11],
+  ["v_case", "收纳箱", "#d7ccc8", 11], ["v_other", "其他", "#b0bec5", 11],
 ];
-const STYLE_DEF = Object.fromEntries(STYLE_KINDS.map(([k, , c, f]) => [k, { c, s: 100, f }]));
+const STYLE_DEF = Object.fromEntries(STYLE_KINDS.filter(([k]) => !k.startsWith("#")).map(([k, , c, f]) => [k, { c, s: 100, f }]));
 const clampNum = (v, lo, hi, d) => (Number.isFinite(+v) && +v > 0 ? Math.min(hi, Math.max(lo, +v)) : d);
 function loadStyle() {
   let saved = {};
@@ -751,10 +803,19 @@ const POI_ICONS = {
   lock: (c, w, h) => `<svg width="${w}" height="${h}" viewBox="-9 -9 18 18"><rect x="-7.5" y="-7.5" width="15" height="15" rx="3" fill="#2a2414" stroke="${c}" stroke-width="1.8"/><circle cy="-1.5" r="2.4" fill="${c}"/><path d="M-1.3 0 L1.3 0 L1.8 4.5 L-1.8 4.5 Z" fill="${c}"/></svg>`,
   switch: (c, w, h) => `<svg width="${w}" height="${h}" viewBox="-10 -10 20 20"><circle r="8.5" fill="#2b2608" stroke="${c}" stroke-width="1.8"/><path d="M1.5 -6 L-4 1 L-0.5 1 L-1.5 6 L4 -1 L0.5 -1 Z" fill="${c}"/></svg>`,
   btr: (c, w, h) => `<svg width="${w}" height="${h}" viewBox="-15 -8 30 16"><rect x="-14" y="-7" width="28" height="14" rx="4" fill="#141c30" stroke="${c}" stroke-width="1.6"/><text y="3.6" text-anchor="middle" font-size="9" font-weight="700" fill="${c}" font-family="Consolas,monospace">BTR</text></svg>`,
+  // Boss：深红底的骷髅
+  boss: (c, w, h) => `<svg width="${w}" height="${h}" viewBox="-11 -11 22 22"><circle r="10" fill="#2a0b0b" stroke="${c}" stroke-width="2"/><path d="M0 -6.5 C-4.2 -6.5 -5.8 -3.6 -5.8 -1.2 C-5.8 1 -4.6 2.2 -3.4 2.8 L-3.4 5 L3.4 5 L3.4 2.8 C4.6 2.2 5.8 1 5.8 -1.2 C5.8 -3.6 4.2 -6.5 0 -6.5 Z" fill="${c}"/><circle cx="-2.3" cy="-0.8" r="1.5" fill="#2a0b0b"/><circle cx="2.3" cy="-0.8" r="1.5" fill="#2a0b0b"/><path d="M-1.2 5 L-1.2 3.4 M1.2 5 L1.2 3.4" stroke="#2a0b0b" stroke-width="0.9"/></svg>`,
+  // 高级容器：圆角方块里写一个字（保 / 机 / 技 / 医 / 埋 / 粮 / 武）
+  container: (c, w, h, ch) => `<svg width="${w}" height="${h}" viewBox="-8 -8 16 16"><rect x="-7.2" y="-7.2" width="14.4" height="14.4" rx="2.5" fill="#241d10" stroke="${c}" stroke-width="1.4"/><text y="3.6" text-anchor="middle" font-size="9.5" font-weight="700" fill="${c}" font-family="Microsoft YaHei UI,sans-serif">${ch}</text></svg>`,
+  // 高价值物品：紫色菱形里写一个字（卡 / 钥 / 电 / 币 / 医 / 情 / 箱 / 他）
+  valuable: (c, w, h, ch) => `<svg width="${w}" height="${h}" viewBox="-9 -9 18 18"><path d="M0 -8.5 L8.5 0 L0 8.5 L-8.5 0 Z" fill="#2a1030" stroke="${c}" stroke-width="1.4"/><text y="3.3" text-anchor="middle" font-size="8.5" font-weight="700" fill="${c}" font-family="Microsoft YaHei UI,sans-serif">${ch}</text></svg>`,
+  gun: (c, w, h) => `<svg width="${w}" height="${h}" viewBox="-11 -8 22 16"><rect x="-10" y="-7" width="20" height="14" rx="3" fill="#1b1f24" stroke="${c}" stroke-width="1.5"/><text y="3.4" text-anchor="middle" font-size="8.5" font-weight="700" fill="${c}" font-family="Consolas,monospace">MG</text></svg>`,
 };
-function poiMarker(kind, x, z, size0, label, tip, showLabels, cls) {
+function poiMarker(kind, x, z, size0, label, tip, showLabels, cls, extra) {
   const size = size0.map((v) => Math.round(v * sz(kind))), css = lblCss(kind, true);
-  const icon = L.divIcon({ className: "poi-icon", iconSize: size, iconAnchor: [size[0] / 2, size[1] / 2], html: POI_ICONS[kind](STYLE[kind].c, size[0], size[1]) });
+  // extra = { icon: 用哪个图标形状, ch: 图标上的字 }；不给就按类型名找图标
+  const draw = POI_ICONS[(extra && extra.icon) || kind];
+  const icon = L.divIcon({ className: "poi-icon", iconSize: size, iconAnchor: [size[0] / 2, size[1] / 2], html: draw(STYLE[kind].c, size[0], size[1], extra && extra.ch) });
   const mk = L.marker(toLatLng(x, z), { icon, zIndexOffset: 100 }).addTo(exLayer);
   if (showLabels && label) mk.bindTooltip(`<span class="lbl-in" style="${css}">${esc(label)}</span>`, { permanent: true, direction: "right", offset: [size[0] / 2, 0], className: "ex-label " + cls });
   else mk.bindTooltip(`<span class="lbl-in" style="${css}">${tip}</span>`, { direction: "right", offset: [size[0] / 2, 0], className: "ex-label " + cls });
@@ -778,6 +839,51 @@ function drawPOIs() {
   drawPlaces();
   const data = EXTRACTS[state.mapKey];
   if (!data) return;
+  // 危险区域：雷区实心，狙击手区域虚线；鼠标移上去显示是什么
+  if ($("showHazards").checked) {
+    const c = STYLE.hazard.c, css = lblCss("hazard", true);
+    for (const h of data.hazards || []) {
+      const mine = h.t === "mine", name = mine ? "雷区" : h.t === "sniper" ? "狙击手区域（会被 AI 狙击手打）" : "危险区域";
+      const tip = `<span class="lbl-in" style="${css}">⚠ ${name}</span>`;
+      if (h.o && h.o.length >= 3) {
+        L.polygon(h.o.map(([x, z]) => toLatLng(x, z)), { color: c, weight: 1.5, dashArray: mine ? null : "6 4", fillColor: c, fillOpacity: mine ? .25 : .1 })
+          .bindTooltip(tip, { sticky: true, className: "ex-label" }).addTo(exLayer);
+      } else {
+        L.circleMarker(toLatLng(h.x, h.z), { radius: 8 * sz("hazard"), color: c, weight: 1.5, fillColor: c, fillOpacity: .2 })
+          .bindTooltip(tip, { className: "ex-label" }).addTo(exLayer);
+      }
+    }
+  }
+  // 玩家出生点：空心小圆圈。挤在一起的出生点已经合成一个，点稍微大一点，提示里写这里有几个
+  for (const [kind, list, box, name] of [["pmcSpawn", data.pmcSpawns, "showPmcSpawns", "PMC 出生点"], ["scavSpawn", data.scavSpawns, "showScavSpawns", "Scav 出生点"]]) {
+    if (!$(box).checked) continue;
+    const c = STYLE[kind].c, css = lblCss(kind, true);
+    for (const [x, z, n = 1] of list || []) {
+      const r = (n > 1 ? 5.5 : 4) * sz(kind);
+      L.circleMarker(toLatLng(x, z), { radius: r, color: c, weight: 2, fillColor: c, fillOpacity: n > 1 ? .35 : .2 })
+        .bindTooltip(`<span class="lbl-in" style="${css}">${name}${n > 1 ? `（这一片 ${n} 个）` : ""}</span>`, { direction: "top", offset: [0, -r], className: "ex-label" })
+        .addTo(exLayer);
+    }
+  }
+  // Boss 刷新点：同一个刷新区的 Boss 合在一个图标上，名字后面是这一局在这里刷新的概率
+  // 名字有中文就只显示中文部分（“瑞沙拉 Reshala” -> “瑞沙拉”），纯英文名保留全名
+  const bossShort = (n) => { const f = n.split(" ")[0]; return /[一-龥]/.test(f) ? f : n; };
+  const roam = $("showBoss").checked && (data.roamers || []).length;
+  $("roamHint").style.display = roam ? "" : "none";
+  if (roam) $("roamHint").textContent = "这张图还有：" + data.roamers.map((v) => `${bossShort(v.n)} ${v.t}%`).join("、") + "（没有固定刷新点，会在地图上到处走）";
+  if ($("showBoss").checked) {
+    for (const b of data.bosses || []) {
+      const short = (b.approx ? "≈ " : "") + b.b.map((v) => `${bossShort(v.n)} ${v.c}%`).join(" / ");
+      const full = `${esc(b.zone)}` + (b.approx ? `<span style="color:#999">（大致位置，按地名标的）</span>` : "") + "<br>" +
+        b.b.map((v) => `<span style="color:#bbb">${esc(v.n)}</span> 在这里 ${v.c}%` +
+        (v.t && v.t !== v.c ? `（本局刷新 ${v.t}%）` : "") +
+        (v.miss ? `<br><span style="color:#999;font-size:.9em">　也可能在：${esc(v.miss.join("、"))}（没有坐标，地图上标不出）</span>` : "")).join("<br>");
+      poiMarker("boss", b.x, b.z, [22, 22], short, full, $("lblBoss").checked, "boss-label");
+    }
+  }
+  if ($("showGuns").checked) {
+    for (const g of data.guns || []) poiMarker("gun", g.x, g.z, [22, 16], g.n, esc(g.n) + "<br><span style='color:#bbb'>固定武器（可以上去用）</span>", $("lblGuns").checked, "gun-label");
+  }
   if ($("showLocks").checked) {
     for (const l of data.locks || []) {
       const what = l.t === "trunk" ? "上锁的后备箱" : "上锁的门";
@@ -790,6 +896,40 @@ function drawPOIs() {
   }
   if ($("showBtr").checked) {
     for (const b of data.btr || []) poiMarker("btr", b.x, b.z, [30, 16], b.n, esc(b.n) + "<br><span style='color:#bbb'>BTR 停靠站</span>", $("lblBtr").checked, "btr-label");
+  }
+  drawLoot(data.loot);
+}
+// 战利品：高级容器（每类单独开关）+ 高价值物品可能刷新的位置
+const LOOT_TYPES = [   // [数据里的类型, 开关, 名字, 图标上的字]
+  ["safe", "lootSafe", "保险箱", "保"], ["pc", "lootPc", "电脑机箱", "机"], ["tech", "lootTech", "技术物资箱", "技"],
+  ["med", "lootMed", "医疗箱", "医"], ["cache", "lootCache", "埋藏物资", "埋"], ["ration", "lootRation", "配给物资箱", "粮"],
+  ["weapon", "lootWeapon", "武器箱", "武"],
+];
+const LOOT_ITEM_GROUPS = [   // 高价值物品分组：[数据里的分组, 开关, 名字, 图标上的字]
+  ["card", "lootVCard", "门禁卡", "卡"], ["key", "lootVKey", "钥匙", "钥"], ["elec", "lootVElec", "显卡/电子", "电"],
+  ["btc", "lootVBtc", "比特币/贵重品", "币"], ["med", "lootVMed", "医疗", "医"], ["info", "lootVInfo", "情报/文件", "情"],
+  ["case", "lootVCase", "收纳箱", "箱"], ["other", "lootVOther", "其他", "他"],
+];
+function drawLoot(loot) {
+  if (!loot) return;
+  const showNames = $("lblLoot").checked;
+  // 每种容器 / 物品组都有自己的外观（c_xxx / v_xxx），图标形状共用：容器是方块，物品是菱形
+  for (const [t, box, name, ch] of LOOT_TYPES) {
+    if (!$(box).checked) continue;
+    const kind = "c_" + t;
+    for (const [x, z, n] of (loot.c && loot.c[t]) || []) {
+      const label = name + (n > 1 ? ` ×${n}` : "");
+      poiMarker(kind, x, z, [16, 16], label, esc(name) + (n > 1 ? `（这里 ${n} 个）` : ""), showNames, "loot-label", { icon: "container", ch });
+    }
+  }
+  for (const [g, box, name, ch] of LOOT_ITEM_GROUPS) {
+    if (!$(box).checked) continue;
+    const kind = "v_" + g;
+    for (const [x, z, names, k] of (loot.v && loot.v[g]) || []) {
+      const price = k >= 1000 ? (k / 1000).toFixed(1) + " 百万₽" : Math.round(k / 10) + " 万₽";
+      poiMarker(kind, x, z, [18, 18], names.slice(0, 2).join("、") + (names.length > 2 ? "…" : ""),
+        esc(names.join("、")) + `<br><span style='color:#bbb'>${name} · 可能刷新 · 最贵的约 ${price}</span>`, showNames, "loot-label", { icon: "valuable", ch });
+    }
   }
 }
 function relDir(p, tx, tz) {
@@ -839,14 +979,19 @@ function renderHud() {
     age = s < 60 ? `  ${s}秒前` : s < 3600 ? `  ${Math.round(s / 60)}分钟前` : "";
   }
   title.textContent = (NAMES[state.mapKey] || state.mapKey).split(" ")[0] + age;
-  hud.appendChild(title);
+  // 三块内容都可以在“地图显示”里关掉（存在本地存储，两个窗口共用）
+  const showTitle = localStorage.getItem("hudTitle") !== "0";
+  const showEx = localStorage.getItem("hudEx") !== "0", showTeam = localStorage.getItem("hudTeam") !== "0";
+  if (showTitle) hud.appendChild(title);
   if (!onMap) {
-    const d = document.createElement("div");
-    d.textContent = "按截图键定位";
-    hud.appendChild(d);
+    if (showTitle) {
+      const d = document.createElement("div");
+      d.textContent = "按截图键定位";
+      hud.appendChild(d);
+    }
     return;
   }
-  const pts = visiblePoints().map((e) => ({ e, d: Math.hypot(e.x - p.x, e.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 2);
+  const pts = showEx ? visiblePoints().map((e) => ({ e, d: Math.hypot(e.x - p.x, e.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 2) : [];
   for (const { e, d } of pts) {
     const row = document.createElement("div");
     row.className = "row2";
@@ -858,7 +1003,7 @@ function renderHud() {
     hud.appendChild(row);
   }
   // 同一张图上的队友：名字、距离、相对你朝向的方向
-  for (const t of window.teamHudRows ? teamHudRows(p) : []) {
+  for (const t of showTeam && window.teamHudRows ? teamHudRows(p) : []) {
     const row = document.createElement("div");
     row.className = "row2";
     row.innerHTML = `<span class="sw"></span><span class="nm"></span><span class="d"></span><span class="dir"></span>`;
@@ -1316,16 +1461,28 @@ function setFaction(f) {
 for (const b of $("factionSeg").children) b.onclick = () => setFaction(b.dataset.f);
 for (const b of $("factionSeg").children) b.classList.toggle("on", b.dataset.f === state.faction);
 // 每种名称单独开关；以前只有一个“显示名称”，没单独设置过的沿用它
-const LABEL_TOGGLES = ["lblEx", "lblLocks", "lblSwitches", "lblBtr", "lblTasks", "lblWp"];
+const LABEL_TOGGLES = ["lblEx", "lblLocks", "lblSwitches", "lblBtr", "lblTasks", "lblWp", "lblBoss", "lblGuns", "lblLoot", "lblTeam"];
+const LAYER_TOGGLES = ["showEx", "showTr", "showPlaces", "showLocks", "showSwitches", "showBtr", "showBoss", "showHazards", "showPmcSpawns", "showScavSpawns", "showGuns",
+  "lootSafe", "lootPc", "lootTech", "lootMed", "lootCache", "lootRation", "lootWeapon",
+  "lootVCard", "lootVKey", "lootVElec", "lootVBtc", "lootVMed", "lootVInfo", "lootVCase", "lootVOther"];
 function redrawFor(id) {
   if (id === "lblTasks") drawTasks();
   else if (id === "lblWp") drawWaypoints();
+  else if (id === "lblTeam") { if (window.drawTeam) drawTeam(); }
   else drawExtracts();
 }
-for (const id of ["showEx", "showTr", "showPlaces", "showLocks", "showSwitches", "showBtr", ...LABEL_TOGGLES]) {
-  const saved = localStorage.getItem(id) ?? (id.startsWith("lbl") ? localStorage.getItem("showLabels") : null);
+for (const id of [...LAYER_TOGGLES, ...LABEL_TOGGLES]) {
+  // 以前只有一个“显示名称”；新加的 Boss / 固定武器名称开关不沿用它
+  const saved = localStorage.getItem(id) ?? (["lblBoss", "lblGuns", "lblLoot", "lblTeam"].includes(id) || !id.startsWith("lbl") ? null : localStorage.getItem("showLabels"));
   if (saved !== null) $(id).checked = saved === "1";
   $(id).onchange = () => { localStorage.setItem(id, $(id).checked ? "1" : "0"); redrawFor(id); };
+}
+
+/* ---------- 小地图顶部显示哪些内容（主窗口和小地图的 ⚙ 面板里都能改） ---------- */
+const HUD_TOGGLES = ["hudTitle", "hudEx", "hudTeam"];
+for (const id of HUD_TOGGLES) {
+  $(id).checked = localStorage.getItem(id) !== "0";
+  $(id).onchange = () => { localStorage.setItem(id, $(id).checked ? "1" : "0"); renderHud(); };
 }
 
 /* ---------- 自定义外观（颜色 / 大小 / 文字大小） ---------- */
@@ -1336,7 +1493,7 @@ function applyStyleColors() {
   $("lgPmc").style.background = STYLE.pmc.c; $("lgScav").style.background = STYLE.scav.c;
   $("lgShared").style.background = STYLE.shared.c; $("lgTransit").style.background = STYLE.transit.c;
 }
-function redrawStyled() { drawExtracts(); drawTasks(); drawWaypoints(); renderWpList(); updateNav(); }
+function redrawStyled() { drawExtracts(); drawTasks(); drawWaypoints(); renderWpList(); updateNav(); if (window.drawTeam) drawTeam(); }
 let styleTimer = null;
 function saveStyle() {
   localStorage.setItem("pointStyle", JSON.stringify(STYLE));
@@ -1348,11 +1505,20 @@ function fillStyleGrid() {
   const g = $("styleGrid");
   g.innerHTML = '<span class="h">类型</span><span class="h">颜色</span><span class="h">大小 %</span><span class="h">文字 px</span>';
   for (const [k, name] of STYLE_KINDS) {
+    if (k.startsWith("#")) {   // 小标题占一整行
+      const h = document.createElement("span");
+      h.className = "h";
+      h.style.cssText = "grid-column:1/-1;margin-top:6px;color:var(--accent)";
+      h.textContent = name;
+      g.append(h);
+      continue;
+    }
     const nm = document.createElement("span");
     nm.textContent = name;
     const c = document.createElement("input");
     c.type = "color"; c.value = STYLE[k].c;
     c.oninput = () => { STYLE[k].c = c.value.toLowerCase(); saveStyle(); };
+    if (k === "team") { c.disabled = true; c.style.opacity = ".3"; c.title = "队友的颜色由每个人在“队友共享位置”里自己选"; }
     const s = document.createElement("input");
     s.type = "number"; s.min = 40; s.max = 300; s.step = 10; s.value = STYLE[k].s;
     if (k === "place") { s.disabled = true; s.value = ""; s.placeholder = "—"; s.title = "地名没有图标，只能调文字大小"; }
@@ -1673,9 +1839,12 @@ for (const sec of document.querySelectorAll("aside > section")) {
 
 /* ---------- 主窗口和小地图互相同步 ---------- */
 // 两个窗口共用同一份本地存储；一边改了地图、阵营或图层开关，另一边马上跟着变
-const SYNC_TOGGLES = ["showEx", "showTr", "showLocks", "showSwitches", "showBtr", "showPlaces", ...LABEL_TOGGLES];
+const SYNC_TOGGLES = [...LAYER_TOGGLES, ...LABEL_TOGGLES];
 window.addEventListener("storage", (e) => {
-  if (e.key === "pointStyle") {
+  if (HUD_TOGGLES.includes(e.key)) {
+    $(e.key).checked = e.newValue !== "0";
+    renderHud();
+  } else if (e.key === "pointStyle") {
     STYLE = loadStyle();
     applyStyleColors();
     redrawStyled();
