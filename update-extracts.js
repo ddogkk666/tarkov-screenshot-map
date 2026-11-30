@@ -92,12 +92,13 @@ const BOSS_ZH = {
     // BTR 停靠站
     const btr = (m.btrStops || []).map((b) => ({ x: round(b.x), y: round(b.y), z: round(b.z), n: tr(b.name) }));
     // 把挨得很近的点合成一个（取平均位置，记下合了几个）
-    const cluster = (pts, dist) => {
+    // dy：给了就只合并高度差在这以内的点（不同楼层的东西不合在一起）
+    const cluster = (pts, dist, dy) => {
       const groups = [];
       for (const p of pts) {
-        const g = groups.find((c) => Math.hypot(c.x - p.x, c.z - p.z) < dist);
-        if (g) { g.n++; g.x += (p.x - g.x) / g.n; g.z += (p.z - g.z) / g.n; }
-        else groups.push({ x: p.x, z: p.z, n: 1 });
+        const g = groups.find((c) => Math.hypot(c.x - p.x, c.z - p.z) < dist && (!dy || Math.abs(c.y - (p.y || 0)) < dy));
+        if (g) { g.n++; g.x += (p.x - g.x) / g.n; g.z += (p.z - g.z) / g.n; g.y += ((p.y || 0) - g.y) / g.n; }
+        else groups.push({ x: p.x, z: p.z, y: p.y || 0, n: 1 });
       }
       return groups;
     };
@@ -147,7 +148,8 @@ const BOSS_ZH = {
       if (t) (byType[t] = byType[t] || []).push(c.position);
     }
     const containers = {};
-    for (const [t, pts] of Object.entries(byType)) containers[t] = cluster(pts, 8).map((g) => [r1(g.x), r1(g.z), g.n]);
+    // [x, z, 个数, 高度]，高度用来判断在哪一层
+    for (const [t, pts] of Object.entries(byType)) containers[t] = cluster(pts, 8, 2.5).map((g) => [r1(g.x), r1(g.z), g.n, r1(g.y)]);
     // 战利品：高价值散落物品可能刷新的位置，按分组 -> { 分组: [[x, z, [最值钱的几样], 最高价(千卢布)]] }
     const valuableByGroup = {};
     for (const l of m.lootLoose || []) {
@@ -156,8 +158,8 @@ const BOSS_ZH = {
         if (!(PRICE[id] >= VALUABLE)) continue;
         const list = valuableByGroup[groupOf(id)] = valuableByGroup[groupOf(id)] || [];
         // 6 米以内的同组物品合成一个点，物品列表取并集
-        const g = list.find((v) => Math.hypot(v.x - l.position.x, v.z - l.position.z) < 6);
-        if (g) g.ids.add(id); else list.push({ x: l.position.x, z: l.position.z, ids: new Set([id]) });
+        const g = list.find((v) => Math.hypot(v.x - l.position.x, v.z - l.position.z) < 6 && Math.abs(v.y - l.position.y) < 2.5);
+        if (g) g.ids.add(id); else list.push({ x: l.position.x, z: l.position.z, y: l.position.y, ids: new Set([id]) });
       }
     }
     const valuable = {};
@@ -165,7 +167,7 @@ const BOSS_ZH = {
       valuable[grp] = list.map((v) => {
         const ids = [...v.ids].sort((a, b) => PRICE[b] - PRICE[a]);
         const names = [...new Set(ids.map((id) => itemName(id, "ShortName") || itemName(id, "Name")).filter(Boolean))];   // 有的不同物品简称一样，去重
-        return [r1(v.x), r1(v.z), names.slice(0, 5), Math.round(PRICE[ids[0]] / 1000)];
+        return [r1(v.x), r1(v.z), names.slice(0, 5), Math.round(PRICE[ids[0]] / 1000), r1(v.y)];   // 最后是高度
       });
     }
     // 危险区域：雷区 / 狙击手区域（多边形）

@@ -171,6 +171,10 @@ class LauncherContext : ApplicationContext {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr extra; }
   [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint data, flags, time; public IntPtr extra; }
@@ -199,10 +203,12 @@ class LauncherContext : ApplicationContext {
 
   void AutoShotTick() {
     if (server == null) return;
-    bool on; string keyName; int secs;
-    server.AutoShotSettings(out on, out keyName, out secs);
+    bool on, raidOnly; string keyName; int secs;
+    server.AutoShotSettings(out on, out keyName, out secs, out raidOnly);
     if (!on) { server.AutoShotStatus = "off"; return; }
     if (!GameInFront()) { server.AutoShotStatus = "waiting"; lastAutoShot = Environment.TickCount; return; }   // 切回游戏后等满间隔再按
+    // 只在局内按：日志显示在主菜单 / 匹配 / 加载时不按（读不到日志时没法判断，照常按）
+    if (raidOnly && server.LogsAvailable && !server.InRaid) { server.AutoShotStatus = "menu"; lastAutoShot = Environment.TickCount; return; }
     server.AutoShotStatus = "running";
     if (Environment.TickCount - lastAutoShot < secs * 1000) return;
     lastAutoShot = Environment.TickCount;
@@ -338,7 +344,7 @@ class LauncherContext : ApplicationContext {
       if (keys[a] == "") { status[a] = "off"; continue; }
       if (!Program.ParseHotkey(keys[a], out mod, out vk)) { status[a] = "fail"; continue; }
       bool ok = RegisterHotKey(hk.Handle, i + 1, mod | 0x4000, vk);   // MOD_NOREPEAT
-      if (a != "removeWp" && a != "pingHere" && overlay == null) {
+      if (a != "removeWp" && a != "pingHere" && a != "toggleMain" && overlay == null) {
         // 小地图没开：先试注册一下看有没有被别的程序占用，然后放掉
         if (ok) UnregisterHotKey(hk.Handle, i + 1);
         status[a] = ok ? "idle" : "fail";
@@ -355,12 +361,38 @@ class LauncherContext : ApplicationContext {
     string a = actions[id - 1];
     if (a == "removeWp") { RunInPage("typeof removeNextWaypoint === 'function' ? removeNextWaypoint() : ''", "setTimeout(loadNav, 300)"); return; }
     if (a == "pingHere") { RunInPage("typeof teamPingHere === 'function' ? teamPingHere() : ''", "0"); return; }
+    if (a == "toggleMain") { ToggleMain(); return; }
     if (overlay == null) return;
     if (a == "lock") overlay.ToggleLock();
     else if (a == "hide") overlay.ToggleHidden();
     else if (a == "alphaUp") overlay.ChangeAlpha(20);
     else if (a == "alphaDown") overlay.ChangeAlpha(-20);
     else if (a == "close") overlay.CloseOverlay();
+  }
+
+  // 一个快捷键来回切：在游戏里按 → 打开地图窗口；在地图窗口里再按 → 回到游戏（找不到游戏就回到之前的窗口）
+  IntPtr beforeMain = IntPtr.Zero;
+  void ToggleMain() {
+    IntPtr fg = GetForegroundWindow();
+    bool mainInFront = main != null && !main.IsDisposed && main.Visible && main.WindowState != FormWindowState.Minimized
+                       && (fg == main.Handle || main.ContainsFocus);
+    if (!mainInFront) {
+      if (fg != IntPtr.Zero && (main == null || main.IsDisposed || fg != main.Handle)) beforeMain = fg;
+      ShowMain();
+      return;
+    }
+    IntPtr back = GameWindow();
+    if (back == IntPtr.Zero && beforeMain != IntPtr.Zero && IsWindow(beforeMain)) back = beforeMain;
+    if (back == IntPtr.Zero) { main.WindowState = FormWindowState.Minimized; return; }
+    if (IsIconic(back)) ShowWindow(back, 9);   // SW_RESTORE
+    SetForegroundWindow(back);
+  }
+
+  static IntPtr GameWindow() {
+    foreach (var p in Process.GetProcessesByName("EscapeFromTarkov")) {
+      try { if (p.MainWindowHandle != IntPtr.Zero) return p.MainWindowHandle; } catch { }
+    }
+    return IntPtr.Zero;
   }
 
   // 快捷键要在页面里做的事（移除下一个路径点、在自己位置标点）：在一个页面里执行（主窗口优先），
@@ -534,7 +566,13 @@ class MiniMapHost : Form {
 
   protected override bool ShowWithoutActivation { get { return true; } }
   protected override CreateParams CreateParams {
-    get { var cp = base.CreateParams; cp.ExStyle |= (int)(WS_EX_TOOLWINDOW | WS_EX_LAYERED); return cp; }
+    // 锁定的标志也要写在这里：WinForms 显示窗口时会按 CreateParams 重设样式，不写的话上次保存的“锁定”会被冲掉
+    get {
+      var cp = base.CreateParams;
+      cp.ExStyle |= (int)(WS_EX_TOOLWINDOW | WS_EX_LAYERED);
+      if (locked) cp.ExStyle |= (int)(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+      return cp;
+    }
   }
 
   protected override void OnHandleCreated(EventArgs e) {
@@ -545,6 +583,8 @@ class MiniMapHost : Form {
 
   protected override void OnShown(EventArgs e) {
     base.OnShown(e);
+    ApplyMode();
+    BeginInvoke((Action)ApplyMode);   // 显示完、网页控件挂上之后再套一次，确保“锁定”生效
     if (!hintShown) {
       hintShown = true;
       tray.ShowBalloonTip(4000, "塔科夫小地图", lockKeyText + " 锁定/解锁。其他快捷键可以在主窗口的“快捷键”里查看和修改。", ToolTipIcon.Info);

@@ -45,7 +45,7 @@ class LocalServer {
     ResolveDirs();
     new Thread(AcceptLoop) { IsBackground = true, Name = "http" }.Start();
     shotTimer = new Timer(_ => ScanShots(), null, 200, 1000);
-    logTimer = new Timer(_ => ScanLogs(), null, 300, 3000);
+    logTimer = new Timer(_ => ScanLogs(), null, 300, 2000);
     return true;
   }
   public void Stop() {
@@ -306,13 +306,18 @@ class LocalServer {
     public Dictionary<string, object> Pos;
     public string Loc, ShotsDir = "", LogsDir = "", Error = "";
     public bool ShotsOk, LogsOk, AutoDelete, PermanentDelete;
+    public bool InRaid;   // 按游戏日志判断：现在在局内（不是主菜单 / 匹配 / 加载中）
   }
+  // 给自动截图用：日志能读到时才有意义
+  public bool InRaid { get { lock (live) return live.InRaid; } }
+  public bool LogsAvailable { get { lock (live) return live.LogsOk && logFile != ""; } }
   readonly Live live = new Live();
   Dictionary<string, object> LiveJson() {
     return new Dictionary<string, object> {
       { "seq", live.Seq }, { "pos", live.Pos }, { "raid", live.Raid }, { "loc", live.Loc },
       { "shotsDir", live.ShotsDir }, { "logsDir", live.LogsDir }, { "shotsOk", live.ShotsOk }, { "logsOk", live.LogsOk },
       { "autoDelete", live.AutoDelete }, { "permanentDelete", live.PermanentDelete }, { "deleted", live.Deleted }, { "error", live.Error },
+      { "inRaid", live.InRaid },
     };
   }
 
@@ -450,6 +455,10 @@ class LocalServer {
         while (read < buf.Length) { int n = fs.Read(buf, read, buf.Length - read); if (n <= 0) break; read += n; }
         text = Encoding.UTF8.GetString(buf, 0, read);
       }
+      // 是否在局内：最近一次“GameStarted”（进局）在最近一次“GC mode switched to Enabled”（出局回主菜单）之后
+      int started = text.LastIndexOf("|GameStarted:", StringComparison.Ordinal);
+      int ended = text.LastIndexOf("GC mode switched to Enabled", StringComparison.Ordinal);
+      lock (live) live.InRaid = started >= 0 && started > ended;
       var all = ReLocation.Matches(text);
       // tag 记录“哪个日志文件里有几条进图记录”。日志里还没有进图记录时也要记下来，
       // 否则这次游戏启动后的第一局不会被当成“新的一局”，已经打开的小地图就不会换图。
@@ -589,15 +598,16 @@ class LocalServer {
   }
 
   // ---------- 快捷键（存在 hotkeys.json，由程序主体注册成全局快捷键） ----------
-  public static readonly string[] HotkeyActions = { "lock", "hide", "alphaUp", "alphaDown", "close", "removeWp", "pingHere" };
+  public static readonly string[] HotkeyActions = { "lock", "hide", "alphaUp", "alphaDown", "close", "removeWp", "pingHere", "toggleMain" };
   public static readonly Dictionary<string, string> HotkeyNames = new Dictionary<string, string> {
     { "lock", "锁定/解锁小地图" }, { "hide", "隐藏/显示小地图" }, { "alphaUp", "小地图更不透明" },
     { "alphaDown", "小地图更透明" }, { "close", "关闭小地图" }, { "removeWp", "移除下一个路径点" },
-    { "pingHere", "在我的位置给队友标“危险”" },
+    { "pingHere", "在我的位置给队友标“危险”" }, { "toggleMain", "打开地图窗口 / 回到游戏" },
   };
   static readonly Dictionary<string, string> HotkeyDefaults = new Dictionary<string, string> {
     { "lock", "Ctrl+Alt+M" }, { "hide", "Ctrl+Alt+H" }, { "alphaUp", "Ctrl+Alt+Up" },
     { "alphaDown", "Ctrl+Alt+Down" }, { "close", "Ctrl+Alt+Q" }, { "removeWp", "Ctrl+Alt+D" }, { "pingHere", "Ctrl+Alt+P" },
+    { "toggleMain", "Ctrl+Alt+T" },
   };
   static readonly Regex ReHotkey = new Regex(@"^((Ctrl|Alt|Shift|Win)\+){1,4}([A-Z]|D[0-9]|F([1-9]|1[0-9]|2[0-4])|Up|Down|Left|Right|NumPad[0-9]|Home|End|Insert|Delete|PageUp|PageDown|Space)$");
   // 必须带 Ctrl 或 Alt，免得抢走游戏里的普通按键
@@ -649,7 +659,7 @@ class LocalServer {
   static readonly HashSet<string> BannedShotKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Escape", "LButton", "RButton", "None" };
   static bool ValidShotKey(string k) { return ReShotKeyName.IsMatch(k) && !BannedShotKeys.Contains(k); }
   readonly object autoLock = new object();
-  bool autoOn = false; string autoKey = "PrintScreen"; int autoSecs = 10;
+  bool autoOn = false, autoRaidOnly = true; string autoKey = "PrintScreen"; int autoSecs = 10;
   public string AutoShotStatus = "off";   // 程序主体填：off / waiting / running
   public int AutoShotCount = 0;           // 本次开启后按了几次
   bool autoLoaded = false;
@@ -660,11 +670,12 @@ class LocalServer {
     autoOn = c.TryGetValue("on", out v) && v is bool && (bool)v;
     autoKey = c.TryGetValue("key", out v) && v is string && ValidShotKey((string)v) ? (string)v : "PrintScreen";
     autoSecs = c.TryGetValue("secs", out v) && Num(v, out d) ? (int)Math.Max(2, Math.Min(600, d)) : 10;
+    autoRaidOnly = !(c.TryGetValue("raidOnly", out v) && v is bool && !(bool)v);   // 默认只在局内按
     autoLoaded = true;
   }
   // 程序主体每次检查时调用
-  public void AutoShotSettings(out bool on, out string key, out int secs) {
-    lock (autoLock) { if (!autoLoaded) lock (fileLock) LoadAutoShot(); on = autoOn; key = autoKey; secs = autoSecs; }
+  public void AutoShotSettings(out bool on, out string key, out int secs, out bool raidOnly) {
+    lock (autoLock) { if (!autoLoaded) lock (fileLock) LoadAutoShot(); on = autoOn; key = autoKey; secs = autoSecs; raidOnly = autoRaidOnly; }
   }
 
   void ApiAutoShot(NetworkStream s, Req r) {
@@ -681,10 +692,12 @@ class LocalServer {
         }
         if (body.ContainsKey("secs") && Num(body["secs"], out d)) autoSecs = (int)Math.Max(2, Math.Min(600, Math.Round(d)));
         if (body.ContainsKey("on")) { bool on = Truthy(body["on"]); if (on && !autoOn) AutoShotCount = 0; autoOn = on; }
-        lock (fileLock) WriteJsonFile("autoshot.json", new Dictionary<string, object> { { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs } });
+        if (body.ContainsKey("raidOnly")) autoRaidOnly = Truthy(body["raidOnly"]);
+        lock (fileLock) WriteJsonFile("autoshot.json", new Dictionary<string, object> { { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs }, { "raidOnly", autoRaidOnly } });
       }
       SendJson(s, new Dictionary<string, object> {
-        { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs }, { "status", autoOn ? AutoShotStatus : "off" }, { "count", AutoShotCount },
+        { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs }, { "raidOnly", autoRaidOnly },
+        { "status", autoOn ? AutoShotStatus : "off" }, { "count", AutoShotCount }, { "logsOk", LogsAvailable },
       });
     }
   }

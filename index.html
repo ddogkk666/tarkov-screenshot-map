@@ -282,6 +282,7 @@
       <input type="number" id="asSecs" min="2" max="600" step="1" style="width:4.5em;flex:none;padding:4px 6px">
       <span class="hint" style="flex:1">秒按一次</span>
     </div>
+    <label class="check"><input type="checkbox" id="asRaidOnly" checked> 只在局内按（主菜单、匹配、加载时不按）</label>
     <div class="status"><span class="dot" id="asDot"></span><span id="asStatus">未开启</span></div>
     <div class="hint">只在“逃离塔科夫”窗口在最前面时才按，切到别的窗口就自动暂停。<b style="color:var(--warn)">模拟按键可能被游戏当成宏，有封号风险，风险自负。</b></div>
   </section>
@@ -341,7 +342,13 @@
       <label class="check" title="钥匙箱、文件包等收纳容器"><input type="checkbox" id="lootVCase"> 收纳箱</label>
       <label class="check" title="海报、燃料桶、私酒等"><input type="checkbox" id="lootVOther"> 其他</label>
     </div>
-    <div class="hint">战利品只是可能刷新的位置，不代表这局一定有东西。价格是生成数据时的跳蚤市场均价。</div>
+    <div class="row" style="align-items:center">
+      <span class="hint" style="flex:none">其他楼层的物资</span>
+      <div class="seg" id="lootFloorSeg" style="flex:1">
+        <button data-v="all">都显示</button><button data-v="dim">半透明</button><button data-v="only">不显示</button>
+      </div>
+    </div>
+    <div class="hint">当前楼层看地图上方的“楼层”：选“按高度自动”时跟着你截图时的高度变。战利品只是可能刷新的位置，不代表这局一定有东西。</div>
     <span class="lbl" style="margin-top:4px">在地图上直接显示名称（不勾时鼠标移上去才显示）</span>
     <div class="lblgrid">
       <label class="check"><input type="checkbox" id="lblEx" checked> 撤离点</label>
@@ -747,6 +754,10 @@ function applyFloor() {
   let idx = state.floor === "auto" ? autoFloorIndex(m, state.last && state.last.mapKey === state.mapKey ? state.last : null)
           : state.floor === "main" ? -1 : Number(state.floor);
   const layer = idx >= 0 ? m.layers[idx] : null;
+  // 当前楼层变了：按楼层过滤 / 变淡的战利品要重画
+  const prevFloor = state.curFloor ?? -1;   // 画战利品时还没定楼层的话按地面层画的
+  state.curFloor = idx;
+  if (prevFloor !== idx && lootFloorMode() !== "all") drawExtracts();
   for (const [id, g] of Object.entries(svgGroups)) {
     const isBase = g.dataset.base === "1";
     g.style.display = isBase || (layer && layer.svgLayer === id) ? "" : "none";
@@ -830,8 +841,10 @@ function poiMarker(kind, x, z, size0, label, tip, showLabels, cls, extra) {
   // extra = { icon: 用哪个图标形状, ch: 图标上的字 }；不给就按类型名找图标
   const draw = POI_ICONS[(extra && extra.icon) || kind];
   const icon = L.divIcon({ className: "poi-icon", iconSize: size, iconAnchor: [size[0] / 2, size[1] / 2], html: draw(STYLE[kind].c, size[0], size[1], extra && extra.ch) });
-  const mk = L.marker(toLatLng(x, z), { icon, zIndexOffset: 100 }).addTo(exLayer);
-  if (showLabels && label) mk.bindTooltip(`<span class="lbl-in" style="${css}">${esc(label)}</span>`, { permanent: true, direction: "right", offset: [size[0] / 2, 0], className: "ex-label " + cls });
+  // dim：在其他楼层的物资，图标和名字都变成半透明
+  const dim = extra && extra.dim;
+  const mk = L.marker(toLatLng(x, z), { icon, zIndexOffset: dim ? 50 : 100, opacity: dim ? 0.5 : 1 }).addTo(exLayer);
+  if (showLabels && label) mk.bindTooltip(`<span class="lbl-in" style="${css}">${esc(label)}</span>`, { permanent: true, direction: "right", offset: [size[0] / 2, 0], className: "ex-label " + cls, opacity: dim ? 0.45 : 0.9 });
   else mk.bindTooltip(`<span class="lbl-in" style="${css}">${tip}</span>`, { direction: "right", offset: [size[0] / 2, 0], className: "ex-label " + cls });
 }
 // 地名（区域名称），画在最底层，不挡点击
@@ -924,25 +937,43 @@ const LOOT_ITEM_GROUPS = [   // 高价值物品分组：[数据里的分组, 开
   ["btc", "lootVBtc", "比特币/贵重品", "币"], ["med", "lootVMed", "医疗", "医"], ["info", "lootVInfo", "情报/文件", "情"],
   ["case", "lootVCase", "收纳箱", "箱"], ["other", "lootVOther", "其他", "他"],
 ];
+// 其他楼层的物资：都显示 / 半透明 / 不显示
+const lootFloorMode = () => localStorage.getItem("lootFloor") || "all";
+// 这个物资在不在当前楼层（地图没有楼层数据时都算在）
+function lootOnFloor(x, z, y) {
+  const m = MAPS[state.mapKey];
+  if (!(m.layers || []).length || y === undefined) return true;
+  return autoFloorIndex(m, { x, y, z }) === (state.curFloor ?? -1);
+}
 function drawLoot(loot) {
   if (!loot) return;
   const showNames = $("lblLoot").checked;
+  const mode = lootFloorMode();
+  // 返回 null = 不画；否则是给 poiMarker 的额外参数（变淡时带 dim）
+  const floorOpt = (x, z, y, extra) => {
+    if (mode === "all" || lootOnFloor(x, z, y)) return extra;
+    return mode === "only" ? null : { ...extra, dim: true };
+  };
   // 每种容器 / 物品组都有自己的外观（c_xxx / v_xxx），图标形状共用：容器是方块，物品是菱形
   for (const [t, box, name, ch] of LOOT_TYPES) {
     if (!$(box).checked) continue;
     const kind = "c_" + t;
-    for (const [x, z, n] of (loot.c && loot.c[t]) || []) {
+    for (const [x, z, n, y] of (loot.c && loot.c[t]) || []) {
+      const extra = floorOpt(x, z, y, { icon: "container", ch });
+      if (!extra) continue;
       const label = name + (n > 1 ? ` ×${n}` : "");
-      poiMarker(kind, x, z, [16, 16], label, esc(name) + (n > 1 ? `（这里 ${n} 个）` : ""), showNames, "loot-label", { icon: "container", ch });
+      poiMarker(kind, x, z, [16, 16], label, esc(name) + (n > 1 ? `（这里 ${n} 个）` : "") + (extra.dim ? "<br><span style='color:#999'>在其他楼层</span>" : ""), showNames, "loot-label", extra);
     }
   }
   for (const [g, box, name, ch] of LOOT_ITEM_GROUPS) {
     if (!$(box).checked) continue;
     const kind = "v_" + g;
-    for (const [x, z, names, k] of (loot.v && loot.v[g]) || []) {
+    for (const [x, z, names, k, y] of (loot.v && loot.v[g]) || []) {
+      const extra = floorOpt(x, z, y, { icon: "valuable", ch });
+      if (!extra) continue;
       const price = k >= 1000 ? (k / 1000).toFixed(1) + " 百万₽" : Math.round(k / 10) + " 万₽";
       poiMarker(kind, x, z, [18, 18], names.slice(0, 2).join("、") + (names.length > 2 ? "…" : ""),
-        esc(names.join("、")) + `<br><span style='color:#bbb'>${name} · 可能刷新 · 最贵的约 ${price}</span>`, showNames, "loot-label", { icon: "valuable", ch });
+        esc(names.join("、")) + `<br><span style='color:#bbb'>${name} · 可能刷新 · 最贵的约 ${price}</span>` + (extra.dim ? "<br><span style='color:#999'>在其他楼层</span>" : ""), showNames, "loot-label", extra);
     }
   }
 }
@@ -1493,6 +1524,16 @@ for (const id of [...LAYER_TOGGLES, ...LABEL_TOGGLES]) {
   $(id).onchange = () => { localStorage.setItem(id, $(id).checked ? "1" : "0"); redrawFor(id); };
 }
 
+/* ---------- 其他楼层的物资：都显示 / 半透明 / 不显示（两个窗口同步） ---------- */
+function renderLootFloorSeg() {
+  for (const b of $("lootFloorSeg").children) b.classList.toggle("on", b.dataset.v === lootFloorMode());
+}
+for (const b of $("lootFloorSeg").children) {
+  b.onclick = () => { localStorage.setItem("lootFloor", b.dataset.v); renderLootFloorSeg(); drawExtracts(); b.blur(); };
+}
+renderLootFloorSeg();
+window.addEventListener("storage", (e) => { if (e.key === "lootFloor") { renderLootFloorSeg(); drawExtracts(); } });
+
 /* ---------- 小地图顶部显示哪些内容（主窗口和小地图的 ⚙ 面板里都能改） ---------- */
 const HUD_TOGGLES = ["hudTitle", "hudEx", "hudTeam"];
 for (const id of HUD_TOGGLES) {
@@ -1697,14 +1738,19 @@ if (!OVERLAY) {
     $("asKey").style.borderColor = asCapturing ? "var(--accent)" : "";
     $("asKey").style.color = asCapturing ? "var(--accent)" : "";
   };
-  const AS_TEXT = { off: ["", "未开启"], waiting: ["warn", "等待游戏窗口在最前面…"], running: ["ok", "正在自动截图"] };
+  const AS_TEXT = { off: ["", "未开启"], waiting: ["warn", "等待游戏窗口在最前面…"], running: ["ok", "正在自动截图"],
+    menu: ["warn", "在主菜单 / 匹配 / 加载中，进局后自动开始"] };
   const renderAs = (d) => {
     if (document.activeElement !== $("asOn")) $("asOn").checked = d.on;
     if (!asCapturing) { asKey = d.key; showKey(); }
     if (document.activeElement !== $("asSecs")) $("asSecs").value = d.secs;
+    if (document.activeElement !== $("asRaidOnly")) $("asRaidOnly").checked = d.raidOnly !== false;
     const [cls, txt] = AS_TEXT[d.status] || AS_TEXT.off;
-    setStatus("as", cls, txt + (d.on && d.count ? `（已按 ${d.count} 次）` : ""));
+    // 勾了“只在局内”但读不到游戏日志时，没法判断在不在局内，照常按
+    const note = d.on && d.raidOnly && d.logsOk === false ? "（找不到游戏日志，没法判断是否在局内，照常按）" : "";
+    setStatus("as", cls, txt + (d.on && d.count ? `（已按 ${d.count} 次）` : "") + note);
   };
+  $("asRaidOnly").onchange = () => { saveAs({ raidOnly: $("asRaidOnly").checked }); $("asRaidOnly").blur(); };
   const loadAs = () => fetch("/api/autoshot").then((r) => r.json()).then(renderAs).catch(() => {});
   const saveAs = (patch) => postJSON("/api/autoshot", patch).then(renderAs).catch((e) => alert(e.message));
   $("asOn").onchange = () => {
@@ -1772,7 +1818,7 @@ if (!OVERLAY) {
 /* ---------- 快捷键设置（程序注册成全局快捷键，游戏里也能用） ---------- */
 {
   $("hkSection").style.display = "";
-  const HK_ORDER = ["removeWp", "pingHere", "lock", "hide", "alphaUp", "alphaDown", "close"];
+  const HK_ORDER = ["toggleMain", "removeWp", "pingHere", "lock", "hide", "alphaUp", "alphaDown", "close"];
   const HK_STATUS = { ok: ["ok", "已生效"], idle: ["", "小地图打开时生效"], fail: ["bad", "被别的程序占用了，换一个组合键"], off: ["", "未设置"] };
   let hk = null, capturing = null;
   const keyText = (k) => {
