@@ -44,7 +44,8 @@ class LocalServer {
     LoadConfig();
     ResolveDirs();
     new Thread(AcceptLoop) { IsBackground = true, Name = "http" }.Start();
-    shotTimer = new Timer(_ => ScanShots(), null, 200, 1000);
+    // 文件夹监视正常时，定时扫描只是后备，5 秒一次就够（截图很多时整个文件夹列一遍也要花时间）
+    shotTimer = new Timer(_ => { if (shotWatcher == null || Environment.TickCount - lastShotScan > 5000) ScanShots(); }, null, 200, 1000);
     logTimer = new Timer(_ => ScanLogs(), null, 300, 2000);
     return true;
   }
@@ -271,7 +272,7 @@ class LocalServer {
     string logs = ConfigStr("logsDir"); if (logs == "") logs = pick(detected["logs"]);
     lock (live) {
       if (shots != live.ShotsDir) { live.ShotsDir = shots; shotSeen = null; }
-      if (logs != live.LogsDir) { live.LogsDir = logs; logTag = null; }
+      if (logs != live.LogsDir) { live.LogsDir = logs; logTag = null; logFile = ""; logSize = -1; }
       live.AutoDelete = ConfigBool("autoDelete");
       live.PermanentDelete = ConfigBool("permanentDelete");
     }
@@ -366,7 +367,9 @@ class LocalServer {
     }
   }
 
+  int lastShotScan = Environment.TickCount;
   void ScanShotsOnce() {
+    lastShotScan = Environment.TickCount;
     try {
       string dir; lock (live) { dir = live.ShotsDir; live.ShotsOk = IsDir(dir); if (!live.ShotsOk) return; }
       EnsureWatcher(dir);
@@ -426,8 +429,10 @@ class LocalServer {
   }
 
   // ---------- 日志监视：每 3 秒看一次最新的 application 日志 ----------
-  string logTag, logFile = "";
-  long logSize = -1;
+  string logTag, logFile = "", logLoc;
+  long logSize = -1, logPos;
+  byte[] logCarry = new byte[0];
+  int logLocCount;
   int logBusy = 0;
   static readonly Regex ReLocation = new Regex(@"Location:\s*([A-Za-z0-9_]+)");
 
@@ -444,32 +449,52 @@ class LocalServer {
       string file = Path.Combine(dir, files[files.Count - 1]);
       long size = new FileInfo(file).Length;
       if (file == logFile && size == logSize) return;
-      logFile = file; logSize = size;
-      string text;
+      // 只读新写进来的部分（以前每次都重读最后 4MB，局内日志一直在涨，等于每 2 秒读一遍 4MB）。
+      // 换了日志文件、或者文件变小了（被重写）：从头开始算，第一次只看最后 4MB。
+      if (file != logFile || size < logPos) {
+        logFile = file; logPos = Math.Max(0, size - 4 * 1024 * 1024); logCarry = new byte[0];
+        logLocCount = 0; logLoc = null;
+        lock (live) live.InRaid = false;
+      }
+      logSize = size;
+      byte[] buf;
       // 游戏正在写这个文件，要用共享方式打开
       using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
-        long start = Math.Max(0, fs.Length - 4 * 1024 * 1024);
-        fs.Seek(start, SeekOrigin.Begin);
-        var buf = new byte[fs.Length - start];
-        int read = 0;
+        long len = Math.Min(fs.Length, size) - logPos;
+        if (len <= 0) return;
+        fs.Seek(logPos, SeekOrigin.Begin);
+        buf = new byte[logCarry.Length + len];
+        Buffer.BlockCopy(logCarry, 0, buf, 0, logCarry.Length);
+        int read = logCarry.Length;
         while (read < buf.Length) { int n = fs.Read(buf, read, buf.Length - read); if (n <= 0) break; read += n; }
-        text = Encoding.UTF8.GetString(buf, 0, read);
+        logPos += read - logCarry.Length;
+        // 最后一行可能还没写完：留到下次和后面的内容拼起来（按字节切，不会切坏中文）
+        int cut = Array.LastIndexOf(buf, (byte)'\n', read - 1) + 1;
+        if (cut == 0 && read > 64 * 1024) cut = read;   // 一行太长就不等了
+        logCarry = new byte[read - cut];
+        Buffer.BlockCopy(buf, cut, logCarry, 0, read - cut);
+        Array.Resize(ref buf, cut);
       }
-      // 是否在局内：最近一次“GameStarted”（进局）在最近一次“GC mode switched to Enabled”（出局回主菜单）之后
+      if (buf.Length == 0) return;
+      string text = Encoding.UTF8.GetString(buf);
+      // 是否在局内：最近一次“GameStarted”（进局）在最近一次“GC mode switched to Enabled”（出局回主菜单）之后。
+      // 这一段里两样都没有就保持原来的判断。
       int started = text.LastIndexOf("|GameStarted:", StringComparison.Ordinal);
       int ended = text.LastIndexOf("GC mode switched to Enabled", StringComparison.Ordinal);
-      lock (live) live.InRaid = started >= 0 && started > ended;
+      if (started >= 0 || ended >= 0) lock (live) live.InRaid = started > ended;
       var all = ReLocation.Matches(text);
+      logLocCount += all.Count;
+      if (all.Count > 0) logLoc = all[all.Count - 1].Groups[1].Value;
       // tag 记录“哪个日志文件里有几条进图记录”。日志里还没有进图记录时也要记下来，
       // 否则这次游戏启动后的第一局不会被当成“新的一局”，已经打开的小地图就不会换图。
-      string tag = file + "#" + all.Count;
+      string tag = file + "#" + logLocCount;
       if (tag != logTag) {
         bool baseline = logTag == null;   // 程序刚启动（或刚换了日志文件夹）时读到的是已有记录，不算新的一局
         logTag = tag;
-        if (all.Count > 0) {
+        if (logLoc != null) {
           lock (live) {
             if (!baseline) live.Raid++;
-            live.Loc = all[all.Count - 1].Groups[1].Value;
+            live.Loc = logLoc;
           }
         }
       }

@@ -175,7 +175,7 @@
   /* 撤离点名字反向旋转，保持正着读 */
   .leaflet-tooltip.ex-label { background: none; padding: 0; }
   .ex-label .lbl-in { display: inline-block; background: rgba(14,15,18,.82); padding: 1px 6px; border-radius: 4px;
-    transform: rotate(var(--counter, 0deg)); transition: transform .35s ease-out; }
+    transform: rotate(var(--counter, 0deg)); }   /* 不加过渡动画：几百个名字同时转动很卡 */
 </style>
 </head>
 <body>
@@ -763,13 +763,20 @@ function applyFloor() {
     g.style.display = isBase || (layer && layer.svgLayer === id) ? "" : "none";
     g.classList.toggle("base-dim", isBase && !!layer);
   }
-  if (floorTile) { map.removeLayer(floorTile); floorTile = null; }
-  if (layer && layer.tilePath) {
-    floorTile = L.tileLayer(asset(layer.tilePath), { tileSize: m.tileSize || 256, bounds: boundsOf(m.bounds),
-      minNativeZoom: m.minZoom ?? 1, minZoom: map.getMinZoom(), maxZoom: m.maxZoom ?? 6 }).addTo(map);
+  // 楼层图片只在换楼层时重建（以前每次截图都重建，会重新加载图块、闪一下）
+  const tilePath = layer && layer.tilePath ? layer.tilePath : null;
+  const same = floorTile && floorTile._tkPath === tilePath && map.hasLayer(floorTile);
+  if (!same) {
+    if (floorTile) { map.removeLayer(floorTile); floorTile = null; }
+    if (tilePath) {
+      floorTile = L.tileLayer(asset(tilePath), { tileSize: m.tileSize || 256, bounds: boundsOf(m.bounds),
+        minNativeZoom: m.minZoom ?? 1, minZoom: map.getMinZoom(), maxZoom: m.maxZoom ?? 6 }).addTo(map);
+      floorTile._tkPath = tilePath;
+    }
   }
   if (state.floor === "auto") {
-    $("floorSel").options[0].text = "楼层：按高度自动" + (layer ? "（" + layer.name + "）" : "");
+    const text = "楼层：按高度自动" + (layer ? "（" + layer.name + "）" : "");
+    if ($("floorSel").options[0].text !== text) $("floorSel").options[0].text = text;
   }
 }
 
@@ -1436,11 +1443,12 @@ function drawPlayer(p, isNew) {
   const icon = playerIcon(headingDeg(p), myStale);
   if (marker) marker.setLatLng(ll).setIcon(icon);
   else marker = L.marker(ll, { icon, interactive: false, zIndexOffset: 1000 }).addTo(map);
-  if (trailLine) { map.removeLayer(trailLine); trailLine = null; }
+  // 轨迹线：已有就只换坐标，不每次删掉重建
   if ($("trail").checked && state.trail.length > 1) {
-    trailLine = L.polyline(state.trail.map((t) => toLatLng(t.x, t.z)),
-      { color: myColor, weight: 2, opacity: .6, dashArray: "4 6", interactive: false }).addTo(map);
-  }
+    const lls = state.trail.map((t) => toLatLng(t.x, t.z));
+    if (trailLine) trailLine.setLatLngs(lls);
+    else trailLine = L.polyline(lls, { color: myColor, weight: 2, opacity: .6, dashArray: "4 6", interactive: false }).addTo(map);
+  } else if (trailLine) { map.removeLayer(trailLine); trailLine = null; }
   if (isNew && $("follow").checked) map.panTo(ll, { animate: !(OVERLAY && ov.rotate) });
   applyRotation();
 }
