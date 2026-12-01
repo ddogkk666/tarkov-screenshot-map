@@ -498,6 +498,8 @@ class MiniMapHost : Form {
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
   [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateEllipticRgn(int l, int t, int r, int b);
+  [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr h, IntPtr rgn, bool redraw);
 
   const int GWL_EXSTYLE = -20;
   const long WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
@@ -514,6 +516,8 @@ class MiniMapHost : Form {
   readonly WebView2 web;
   readonly System.Windows.Forms.Timer timer;
   bool locked = false, hidden = false, closing = false, hintShown = false;
+  bool round = false;            // 圆形小地图：锁定时把窗口裁成圆，四角透明
+  string regionKey = "";         // 上次设的窗口形状，没变就不重设
   int alpha = 215;
   DateTime settingsStamp = DateTime.MinValue;
   // “只在截图后显示”：记住上次看到的截图数，有新截图就显示到 peekUntil
@@ -622,6 +626,20 @@ class MiniMapHost : Form {
     if (view == null) return;
     view.Bounds = locked ? ClientRectangle
                          : new Rectangle(EDGE, BAR, Math.Max(1, ClientSize.Width - 2 * EDGE), Math.Max(1, ClientSize.Height - BAR - EDGE));
+    ApplyShape();
+  }
+
+  // 锁定 + 圆形：窗口只保留中间最大的圆（和页面里画的圆一样大），外面点得穿、看得穿；
+  // 解锁时恢复方框，方便拖动和缩放
+  void ApplyShape() {
+    if (!IsHandleCreated) return;
+    int w = ClientSize.Width, h = ClientSize.Height, d = Math.Min(w, h);
+    string key = locked && round ? w + "x" + h : "";
+    if (key == regionKey) return;
+    regionKey = key;
+    if (key == "") { SetWindowRgn(Handle, IntPtr.Zero, true); return; }
+    int x = (w - d) / 2, y = (h - d) / 2;
+    SetWindowRgn(Handle, CreateEllipticRgn(x, y, x + d + 1, y + d + 1), true);   // 窗口接管这个区域，不用自己释放
   }
 
   // 主窗口改了透明度 / 锁定时，服务器会改写设置文件；发现文件变了就重新读
@@ -646,6 +664,8 @@ class MiniMapHost : Form {
     if (server != null) {
       var cfg = server.OverlaySettings();
       peekActive = (bool)cfg["peek"];
+      bool r = (bool)cfg["round"];
+      if (r != round) { round = r; ApplyShape(); }
       int n = server.NewShotCount;
       if (n != lastShotCount) {
         lastShotCount = n;

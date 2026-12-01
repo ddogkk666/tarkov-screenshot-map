@@ -565,8 +565,9 @@ class LocalServer {
           double oiNum; Num(oi, out oiNum);
           target = new Dictionary<string, object> { { "type", type }, { "id", Clip(id, 40) }, { "oi", (int)oiNum } };
         }
-        bool arrows = !(body.ContainsKey("arrows") && body["arrows"] is bool && !(bool)body["arrows"]);
-        WriteJsonFile("nav.json", new Dictionary<string, object> { { "waypoints", wps }, { "target", target }, { "arrows", arrows } });
+        Func<string, bool, bool> flag = (k, def) => body.ContainsKey(k) && body[k] is bool ? (bool)body[k] : def;
+        WriteJsonFile("nav.json", new Dictionary<string, object> { { "waypoints", wps }, { "target", target },
+          { "arrows", flag("arrows", true) }, { "hud", flag("hud", true) }, { "chain", flag("chain", false) } });
       }
       SendJson(s, ReadJsonFile("nav.json", new Dictionary<string, object> { { "waypoints", new Dictionary<string, object>() }, { "target", null }, { "arrows", true } }));
     }
@@ -581,12 +582,13 @@ class LocalServer {
       var p = File.ReadAllText(WinFile).Trim().Split(',');
       if (p.Length >= 6) { int a; if (int.TryParse(p[4], out a) && a > 0) alpha = a; locked = p[5] == "1"; }
     } catch { }
-    object f, rt, pk, ps;
+    object f, rt, pk, ps, rd;
     double secs = 8;
     if (view.TryGetValue("peekSecs", out ps)) Num(ps, out secs);
     return new Dictionary<string, object> {
       { "follow", !(view.TryGetValue("follow", out f) && f is bool && !(bool)f) },
       { "rotate", view.TryGetValue("rotate", out rt) && rt is bool && (bool)rt },
+      { "round", view.TryGetValue("round", out rd) && rd is bool && (bool)rd },        // 圆形小地图
       { "peek", view.TryGetValue("peek", out pk) && pk is bool && (bool)pk },          // 只在截图后显示
       { "peekSecs", (int)Math.Max(2, Math.Min(120, secs <= 0 ? 8 : secs)) },          // 显示几秒后自动隐藏
       { "alpha", alpha }, { "locked", locked },
@@ -600,11 +602,12 @@ class LocalServer {
   Dictionary<string, object> WriteOverlaySettings(Dictionary<string, object> patch) {
     lock (fileLock) {
       var cur = ReadOverlaySettings();
-      if (patch.ContainsKey("follow") || patch.ContainsKey("rotate") || patch.ContainsKey("peek") || patch.ContainsKey("peekSecs")) {
+      if (patch.ContainsKey("follow") || patch.ContainsKey("rotate") || patch.ContainsKey("round") || patch.ContainsKey("peek") || patch.ContainsKey("peekSecs")) {
         double secs;
         WriteJsonFile("overlay-view.json", new Dictionary<string, object> {
           { "follow", patch.ContainsKey("follow") ? Truthy(patch["follow"]) : cur["follow"] },
           { "rotate", patch.ContainsKey("rotate") ? Truthy(patch["rotate"]) : cur["rotate"] },
+          { "round", patch.ContainsKey("round") ? Truthy(patch["round"]) : cur["round"] },
           { "peek", patch.ContainsKey("peek") ? Truthy(patch["peek"]) : cur["peek"] },
           { "peekSecs", patch.ContainsKey("peekSecs") && Num(patch["peekSecs"], out secs) ? (int)Math.Max(2, Math.Min(120, Math.Round(secs))) : cur["peekSecs"] },
         });
