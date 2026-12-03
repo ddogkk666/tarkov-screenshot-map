@@ -21,13 +21,15 @@ class LocalServer {
   // 小地图开关由程序主体实现（在界面线程上执行）
   public Func<string> OverlayState = () => "stopped";
   public Action<bool> RequestOverlay = (open) => { };
+  public Func<string> CompassState = () => "stopped";
+  public Action<string> CompassCommand = (cmd) => { };
 
   static readonly Dictionary<string, string> Types = new Dictionary<string, string> {
     { ".html", "text/html; charset=utf-8" }, { ".js", "text/javascript; charset=utf-8" }, { ".css", "text/css; charset=utf-8" },
     { ".svg", "image/svg+xml" }, { ".png", "image/png" }, { ".jpg", "image/jpeg" }, { ".webp", "image/webp" }, { ".json", "application/json" },
   };
   static readonly HashSet<string> Static = new HashSet<string> {
-    "/index.html", "/maps-config.js", "/extracts.js", "/tasks.js", "/places.js", "/team.js", "/vendor/leaflet.js", "/vendor/leaflet.css",
+    "/index.html", "/maps-config.js", "/extracts.js", "/exit-zones.js", "/tasks.js", "/places.js", "/team.js", "/vendor/leaflet.js", "/vendor/leaflet.css",
   };
 
   public LocalServer(string appDir, string dataDirectory, int port) {
@@ -47,6 +49,7 @@ class LocalServer {
     // 文件夹监视正常时，定时扫描只是后备，5 秒一次就够（截图很多时整个文件夹列一遍也要花时间）
     shotTimer = new Timer(_ => { if (shotWatcher == null || Environment.TickCount - lastShotScan > 5000) ScanShots(); }, null, 200, 1000);
     logTimer = new Timer(_ => ScanLogs(), null, 300, 2000);
+    questTimer = new Timer(_ => QuestAutoTick(), null, 3000, 5000);   // 自动同步任务：每 5 秒看一次通知日志有没有变
     return true;
   }
   public void Stop() {
@@ -54,8 +57,9 @@ class LocalServer {
     if (shotTimer != null) shotTimer.Dispose();
     if (shotWatcher != null) try { shotWatcher.Dispose(); } catch { }
     if (logTimer != null) logTimer.Dispose();
+    if (questTimer != null) questTimer.Dispose();
   }
-  Timer shotTimer, logTimer;
+  Timer shotTimer, logTimer, questTimer;
 
   void AcceptLoop() {
     while (true) {
@@ -156,6 +160,7 @@ class LocalServer {
       return;
     }
     if (p == "/api/tasks") { ApiTasks(s, r); return; }
+    if (p == "/api/quests") { ApiQuests(s, r); return; }
     if (p == "/api/nav") { ApiNav(s, r); return; }
     if (p == "/api/hotkeys") { ApiHotkeys(s, r); return; }
     if (p == "/api/autoshot") { ApiAutoShot(s, r); return; }
@@ -176,6 +181,23 @@ class LocalServer {
         else { Send(s, 404, "not found", null); return; }
       }
       SendJson(s, new Dictionary<string, object> { { "state", OverlayState() } });
+      return;
+    }
+    if (p == "/api/compass/settings") {
+      if (r.Method == "POST") {
+        if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+        SendJson(s, WriteCompassSettings(BodyJson(r)));
+      } else SendJson(s, CompassSettings());
+      return;
+    }
+    if (p.StartsWith("/api/compass")) {
+      if (p != "/api/compass") {
+        if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+        string cmd = p.Substring("/api/compass/".Length);
+        if (cmd != "start" && cmd != "stop" && cmd != "top" && cmd != "bottom") { Send(s, 404, "not found", null); return; }
+        CompassCommand(cmd);
+      }
+      SendJson(s, new Dictionary<string, object> { { "state", CompassState() } });
       return;
     }
     if (p.StartsWith("/tdassets/")) { ProxyAsset(s, p.Substring("/tdassets/".Length)); return; }
@@ -308,6 +330,7 @@ class LocalServer {
     public string Loc, ShotsDir = "", LogsDir = "", Error = "";
     public bool ShotsOk, LogsOk, AutoDelete, PermanentDelete;
     public bool InRaid;   // 按游戏日志判断：现在在局内（不是主菜单 / 匹配 / 加载中）
+    public string RaidTag = "", Side = "";   // 这一局的标记（哪个日志文件第几次进图）；这局用的角色：pmc / scav / ""（不知道）
   }
   // 给自动截图用：日志能读到时才有意义
   public bool InRaid { get { lock (live) return live.InRaid; } }
@@ -318,7 +341,7 @@ class LocalServer {
       { "seq", live.Seq }, { "pos", live.Pos }, { "raid", live.Raid }, { "loc", live.Loc },
       { "shotsDir", live.ShotsDir }, { "logsDir", live.LogsDir }, { "shotsOk", live.ShotsOk }, { "logsOk", live.LogsOk },
       { "autoDelete", live.AutoDelete }, { "permanentDelete", live.PermanentDelete }, { "deleted", live.Deleted }, { "error", live.Error },
-      { "inRaid", live.InRaid },
+      { "inRaid", live.InRaid }, { "raidTag", live.RaidTag }, { "side", live.Side },
     };
   }
 
@@ -435,6 +458,25 @@ class LocalServer {
   int logLocCount;
   int logBusy = 0;
   static readonly Regex ReLocation = new Regex(@"Location:\s*([A-Za-z0-9_]+)");
+  // 进图时日志里会写这局用的角色编号。Scav 角色的编号 = PMC 角色的编号 + 1（同一个账号的两个角色是连着建的）
+  static readonly Regex ReProfileId = new Regex(@"Profileid:\s*([0-9a-f]{24})", RegexOptions.IgnoreCase);
+  readonly Dictionary<string, KeyValuePair<long, List<string>>> profileCache = new Dictionary<string, KeyValuePair<long, List<string>>>();
+  string logProfile = "";
+  string SideOf(string id, string dir) {
+    if (string.IsNullOrEmpty(id)) return "";
+    HashSet<string> ids;
+    lock (questLock) {
+      RefreshCache(profileCache, FindLogs(dir, "*application*.log"), text => ReProfileId.Matches(text).Cast<Match>().Select(m => m.Groups[1].Value.ToLowerInvariant()).Distinct().ToList());
+      ids = new HashSet<string>(profileCache.Values.SelectMany(v => v.Value));
+    }
+    ids.Add(id);
+    Func<string, string, bool> next = (a, b) => {   // b 是不是 a 的下一个编号
+      if (a.Substring(0, 16) != b.Substring(0, 16)) return false;
+      return Convert.ToUInt32(b.Substring(16), 16) == unchecked(Convert.ToUInt32(a.Substring(16), 16) + 1u);
+    };
+    if (ids.Any(o => next(o, id))) return "scav";
+    return "pmc";   // 没有比它小 1 的编号：是 PMC（只打过一种角色时也按 PMC 算）
+  }
 
   void ScanLogs() {
     if (Interlocked.Exchange(ref logBusy, 1) == 1) return;
@@ -453,7 +495,7 @@ class LocalServer {
       // 换了日志文件、或者文件变小了（被重写）：从头开始算，第一次只看最后 4MB。
       if (file != logFile || size < logPos) {
         logFile = file; logPos = Math.Max(0, size - 4 * 1024 * 1024); logCarry = new byte[0];
-        logLocCount = 0; logLoc = null;
+        logLocCount = 0; logLoc = null; logProfile = "";
         lock (live) live.InRaid = false;
       }
       logSize = size;
@@ -485,6 +527,17 @@ class LocalServer {
       var all = ReLocation.Matches(text);
       logLocCount += all.Count;
       if (all.Count > 0) logLoc = all[all.Count - 1].Groups[1].Value;
+      var prof = ReProfileId.Matches(text);
+      if (prof.Count > 0) {
+        string id = prof[prof.Count - 1].Groups[1].Value.ToLowerInvariant();
+        if (id != logProfile) {
+          logProfile = id;
+          string logsDir; lock (live) logsDir = live.LogsDir;
+          string side = "";
+          try { side = SideOf(id, logsDir); } catch { }
+          lock (live) live.Side = side;
+        }
+      }
       // tag 记录“哪个日志文件里有几条进图记录”。日志里还没有进图记录时也要记下来，
       // 否则这次游戏启动后的第一局不会被当成“新的一局”，已经打开的小地图就不会换图。
       string tag = file + "#" + logLocCount;
@@ -495,6 +548,7 @@ class LocalServer {
           lock (live) {
             if (!baseline) live.Raid++;
             live.Loc = logLoc;
+            live.RaidTag = tag;
           }
         }
       }
@@ -523,6 +577,164 @@ class LocalServer {
       }
       SendJson(s, ReadJsonFile("selected-tasks.json", new Dictionary<string, object> { { "ids", new object[0] }, { "show", true } }));
     }
+  }
+
+  // ---------- 从游戏的通知日志读任务（只读日志文件）----------
+  // 接任务 / 任务失败 / 完成时，游戏会在 *notifications*.log 里写一条消息：type 10 = 接了，11 = 失败，12 = 完成，
+  // templateId 的前 24 位就是任务 ID（和 tasks.js 里的一样）。按时间排一遍，每个任务看最后一条。
+  // PvE、赛季 PvP、普通 PvP 的任务记录都写在同样的日志里：application 日志里的“Session mode: Pve / PvpSeason / Regular”
+  // 是切换模式的时间点，每条任务记录按它前面最近的一次切换算属于哪个模式，只用当前模式的。
+  static readonly Regex ReQuestEvent = new Regex("\"type\":\\s*(1[012]),\\s*\"dt\":\\s*(\\d+),\\s*\"text\":\\s*\"[^\"]*\",\\s*\"templateId\":\\s*\"([0-9a-f]{24})\\s");
+  static readonly Regex ReSessionMode = new Regex(@"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\.\d+\|[^|\r\n]*\|[^|\r\n]*\|application\|Session mode: (\w+)", RegexOptions.Multiline);
+  class QuestEvent { public int Type; public long Dt; public string Id; }
+  class ModeMark { public long Dt; public string Mode; }
+  readonly Dictionary<string, KeyValuePair<long, List<QuestEvent>>> questCache = new Dictionary<string, KeyValuePair<long, List<QuestEvent>>>();
+  readonly Dictionary<string, KeyValuePair<long, List<ModeMark>>> modeCache = new Dictionary<string, KeyValuePair<long, List<ModeMark>>>();
+  readonly object questLock = new object();
+  string questOldest = "", questModeNow = "", questModeUsed = "";
+  static readonly string[] QuestModes = { "Pve", "PvpSeason", "Regular" };
+
+  static string ReadShared(string f) {
+    using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+    using (var sr = new StreamReader(fs, Encoding.UTF8)) return sr.ReadToEnd();
+  }
+  // 文件大小没变就用上次解析的结果
+  static void RefreshCache<T>(Dictionary<string, KeyValuePair<long, List<T>>> cache, List<string> files, Func<string, List<T>> parse) {
+    var seen = new HashSet<string>(files);
+    foreach (var k in cache.Keys.Where(k => !seen.Contains(k)).ToList()) cache.Remove(k);
+    foreach (var f in files) {
+      long size; try { size = new FileInfo(f).Length; } catch { continue; }
+      KeyValuePair<long, List<T>> c;
+      if (cache.TryGetValue(f, out c) && c.Key == size) continue;
+      List<T> list;
+      try { list = parse(ReadShared(f)); } catch { continue; }
+      cache[f] = new KeyValuePair<long, List<T>>(size, list);
+    }
+  }
+  static List<string> FindLogs(string dir, string pattern) {
+    try { return Directory.GetFiles(dir, pattern, SearchOption.AllDirectories).ToList(); } catch { return new List<string>(); }
+  }
+
+  // 返回当前模式下每个任务最后的状态（10 / 11 / 12）
+  Dictionary<string, int> QuestStates(out int events) {
+    events = 0;
+    var result = new Dictionary<string, int>();
+    string dir; lock (live) dir = live.LogsDir;
+    if (!IsDir(dir)) return result;
+    lock (questLock) {
+      var notif = FindLogs(dir, "*notifications*.log");
+      RefreshCache(questCache, notif, text => ReQuestEvent.Matches(text).Cast<Match>().Select(m => new QuestEvent {
+        Type = int.Parse(m.Groups[1].Value), Dt = long.Parse(m.Groups[2].Value), Id = m.Groups[3].Value.ToLowerInvariant() }).ToList());
+      var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+      RefreshCache(modeCache, FindLogs(dir, "*application*.log"), text => ReSessionMode.Matches(text).Cast<Match>().Select(m => new ModeMark {
+        // 日志里是本地时间，任务记录里的 dt 是 UTC 秒数
+        Dt = (long)(DateTime.ParseExact(m.Groups[1].Value, "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture).ToUniversalTime() - epoch).TotalSeconds,
+        Mode = m.Groups[2].Value }).ToList());
+      var marks = modeCache.Values.SelectMany(v => v.Value).OrderBy(m => m.Dt).ToList();
+      questModeNow = marks.Count > 0 ? marks[marks.Count - 1].Mode : "";
+      string want = ConfigStr("questMode");
+      if (!QuestModes.Contains(want)) want = questModeNow;   // 自动：用最近一次进游戏时的模式
+      questModeUsed = want;
+      int mi = -1;
+      foreach (var e in questCache.Values.SelectMany(v => v.Value).OrderBy(e => e.Dt)) {
+        while (mi + 1 < marks.Count && marks[mi + 1].Dt <= e.Dt) mi++;
+        string mode = mi >= 0 ? marks[mi].Mode : "";
+        if (want != "" && mode != want) continue;
+        events++;
+        result[e.Id] = e.Type;
+      }
+      var subs = notif.Select(f => Path.GetFileName(Path.GetDirectoryName(f))).Where(n => n.StartsWith("log_", StringComparison.OrdinalIgnoreCase)).OrderBy(n => n, StringComparer.Ordinal).ToList();
+      var m2 = subs.Count > 0 ? Regex.Match(subs[0], @"log_(\d{4})\.(\d{2})\.(\d{2})") : Match.Empty;
+      questOldest = m2.Success ? m2.Groups[1].Value + "-" + m2.Groups[2].Value + "-" + m2.Groups[3].Value : "";
+    }
+    return result;
+  }
+
+  // 把日志里的任务状态合进“选中的任务”。只动从日志加进来的任务，你手动勾的不会被去掉。
+  // full（点按钮 / 换了模式）：当前模式进行中的都勾上，以前从日志加的、现在不在进行中的去掉；
+  // 否则只处理和上次相比状态变了的任务（你手动取消勾选的不会被加回来）
+  int[] MergeQuests(Dictionary<string, int> states, bool full) {
+    lock (fileLock) {
+      var last = ReadJsonFile("quest-sync.json", new Dictionary<string, object>());
+      object o;
+      var lastStates = last.TryGetValue("states", out o) && o is Dictionary<string, object> ? (Dictionary<string, object>)o : new Dictionary<string, object>();
+      var fromLog = new HashSet<string>(((last.TryGetValue("added", out o) ? o as object[] : null) ?? new object[0]).OfType<string>());
+      string lastMode = last.TryGetValue("mode", out o) ? Convert.ToString(o) : "";
+      if (lastMode != questModeUsed) full = true;   // 换了模式：按新模式全部对一遍
+      var sel = ReadJsonFile("selected-tasks.json", new Dictionary<string, object> { { "ids", new object[0] }, { "show", true } });
+      var ids = new List<string>(((sel.ContainsKey("ids") ? sel["ids"] as object[] : null) ?? new object[0]).OfType<string>());
+      int added = 0, removed = 0;
+      if (full) {
+        foreach (var id in fromLog.ToList()) {
+          int st;
+          if (states.TryGetValue(id, out st) && st == 10) continue;
+          fromLog.Remove(id);
+          if (ids.Remove(id)) removed++;
+        }
+      }
+      foreach (var kv in states) {
+        object prev;
+        if (!full && lastStates.TryGetValue(kv.Key, out prev) && Convert.ToString(prev) == kv.Value.ToString()) continue;
+        if (kv.Value == 10) { if (!ids.Contains(kv.Key)) { ids.Add(kv.Key); fromLog.Add(kv.Key); added++; } }
+        else { fromLog.Remove(kv.Key); if (ids.Remove(kv.Key)) removed++; }
+      }
+      if (added > 0 || removed > 0) {
+        bool show = !(sel.ContainsKey("show") && sel["show"] is bool && !(bool)sel["show"]);
+        WriteJsonFile("selected-tasks.json", new Dictionary<string, object> { { "ids", ids.Take(500).Cast<object>().ToArray() }, { "show", show } });
+      }
+      WriteJsonFile("quest-sync.json", new Dictionary<string, object> {
+        { "mode", questModeUsed },
+        { "states", states.ToDictionary(kv => kv.Key, kv => (object)kv.Value.ToString()) },
+        { "added", fromLog.Cast<object>().ToArray() },
+      });
+      return new[] { added, removed };
+    }
+  }
+
+  int questBusy = 0;
+  void QuestAutoTick() {
+    if (!ConfigBool("questAuto")) return;
+    if (Interlocked.Exchange(ref questBusy, 1) == 1) return;
+    try { int n; var st = QuestStates(out n); MergeQuests(st, false); }
+    catch { }
+    finally { Interlocked.Exchange(ref questBusy, 0); }
+  }
+
+  void ApiQuests(NetworkStream s, Req r) {
+    var outp = new Dictionary<string, object>();
+    if (r.Method == "POST") {
+      if (!Trusted(r)) { Send(s, 403, "forbidden", null); return; }
+      var body = BodyJson(r);
+      bool apply = body.ContainsKey("apply") && Truthy(body["apply"]);
+      if (body.ContainsKey("mode")) {
+        string m = Convert.ToString(body["mode"]);
+        if (QuestModes.Contains(m)) config["questMode"] = m; else config.Remove("questMode");
+        SaveConfig();
+        apply = true;
+      }
+      if (body.ContainsKey("auto")) {
+        bool on = Truthy(body["auto"]);
+        config["questAuto"] = on; SaveConfig();
+        if (on) apply = true;   // 刚打开自动同步：先全部对一遍
+      }
+      if (apply) {
+        int n; var st = QuestStates(out n);
+        var res = MergeQuests(st, true);
+        outp["added"] = res[0]; outp["removed"] = res[1];
+      }
+    }
+    int count; var states = QuestStates(out count);
+    outp["auto"] = ConfigBool("questAuto");
+    outp["events"] = count;
+    outp["active"] = states.Where(kv => kv.Value == 10).Select(kv => (object)kv.Key).ToArray();
+    outp["done"] = states.Count(kv => kv.Value != 10);
+    outp["oldest"] = questOldest;
+    outp["mode"] = questModeUsed;            // 正在用哪个模式的记录
+    outp["modeNow"] = questModeNow;          // 日志里最近一次的模式
+    outp["modeSetting"] = QuestModes.Contains(ConfigStr("questMode")) ? ConfigStr("questMode") : "auto";
+    bool ok; lock (live) ok = live.LogsOk;
+    outp["logsOk"] = ok;
+    SendJson(s, outp);
   }
 
   static readonly Regex ReMapKey = new Regex("^[a-z0-9-]{1,40}$");
@@ -625,6 +837,30 @@ class LocalServer {
     }
   }
 
+  // 罗盘窗口：位置、透明度、锁定存在 compass-window.txt（格式和小地图一样，窗口自己读这个文件）
+  string CompassFile { get { return Path.Combine(dataDir, "compass-window.txt"); } }
+  Dictionary<string, object> CompassSettings() {
+    int alpha = 255; bool locked = false;
+    try {
+      var q = File.ReadAllText(CompassFile).Trim().Split(',');
+      if (q.Length >= 6) { int a; if (int.TryParse(q[4], out a) && a > 0) alpha = a; locked = q[5] == "1"; }
+    } catch { }
+    return new Dictionary<string, object> { { "alpha", alpha }, { "locked", locked }, { "state", CompassState() } };
+  }
+  Dictionary<string, object> WriteCompassSettings(Dictionary<string, object> patch) {
+    lock (fileLock) {
+      var cur = CompassSettings();
+      var p = new[] { "0", "0", "0", "0", cur["alpha"].ToString(), (bool)cur["locked"] ? "1" : "0" };
+      try { var q = File.ReadAllText(CompassFile).Trim().Split(','); if (q.Length >= 6) p = q.Take(6).ToArray(); } catch { }
+      double a;
+      if (patch.ContainsKey("alpha")) p[4] = (Num(patch["alpha"], out a) ? (int)Math.Max(60, Math.Min(255, Math.Round(a))) : 255).ToString();
+      if (patch.ContainsKey("locked")) p[5] = Truthy(patch["locked"]) ? "1" : "0";
+      Directory.CreateDirectory(dataDir);
+      File.WriteAllText(CompassFile, string.Join(",", p));
+      return CompassSettings();
+    }
+  }
+
   // ---------- 快捷键（存在 hotkeys.json，由程序主体注册成全局快捷键） ----------
   public static readonly string[] HotkeyActions = { "lock", "hide", "alphaUp", "alphaDown", "close", "removeWp", "pingHere", "toggleMain" };
   public static readonly Dictionary<string, string> HotkeyNames = new Dictionary<string, string> {
@@ -687,7 +923,7 @@ class LocalServer {
   static readonly HashSet<string> BannedShotKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Escape", "LButton", "RButton", "None" };
   static bool ValidShotKey(string k) { return ReShotKeyName.IsMatch(k) && !BannedShotKeys.Contains(k); }
   readonly object autoLock = new object();
-  bool autoOn = false, autoRaidOnly = true; string autoKey = "PrintScreen"; int autoSecs = 10;
+  bool autoOn = false, autoRaidOnly = true; string autoKey = "PrintScreen"; double autoSecs = 10;
   public string AutoShotStatus = "off";   // 程序主体填：off / waiting / running
   public int AutoShotCount = 0;           // 本次开启后按了几次
   bool autoLoaded = false;
@@ -697,12 +933,14 @@ class LocalServer {
     object v; double d;
     autoOn = c.TryGetValue("on", out v) && v is bool && (bool)v;
     autoKey = c.TryGetValue("key", out v) && v is string && ValidShotKey((string)v) ? (string)v : "PrintScreen";
-    autoSecs = c.TryGetValue("secs", out v) && Num(v, out d) ? (int)Math.Max(2, Math.Min(600, d)) : 10;
+    autoSecs = c.TryGetValue("secs", out v) && Num(v, out d) ? ClampSecs(d) : 10;
     autoRaidOnly = !(c.TryGetValue("raidOnly", out v) && v is bool && !(bool)v);   // 默认只在局内按
     autoLoaded = true;
   }
   // 程序主体每次检查时调用
-  public void AutoShotSettings(out bool on, out string key, out int secs, out bool raidOnly) {
+  // 间隔最短 0.2 秒，按 0.1 秒取整
+  static double ClampSecs(double d) { return Math.Round(Math.Max(0.2, Math.Min(600, d)), 1); }
+  public void AutoShotSettings(out bool on, out string key, out double secs, out bool raidOnly) {
     lock (autoLock) { if (!autoLoaded) lock (fileLock) LoadAutoShot(); on = autoOn; key = autoKey; secs = autoSecs; raidOnly = autoRaidOnly; }
   }
 
@@ -718,7 +956,7 @@ class LocalServer {
           if (!ValidShotKey(k)) { SendJson(s, 400, new Dictionary<string, object> { { "error", "不能用这个键（Esc 和鼠标左右键不行）" } }); return; }
           autoKey = k;
         }
-        if (body.ContainsKey("secs") && Num(body["secs"], out d)) autoSecs = (int)Math.Max(2, Math.Min(600, Math.Round(d)));
+        if (body.ContainsKey("secs") && Num(body["secs"], out d)) autoSecs = ClampSecs(d);
         if (body.ContainsKey("on")) { bool on = Truthy(body["on"]); if (on && !autoOn) AutoShotCount = 0; autoOn = on; }
         if (body.ContainsKey("raidOnly")) autoRaidOnly = Truthy(body["raidOnly"]);
         lock (fileLock) WriteJsonFile("autoshot.json", new Dictionary<string, object> { { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs }, { "raidOnly", autoRaidOnly } });

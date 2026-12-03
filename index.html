@@ -60,6 +60,8 @@
   .tasklist input { margin-top: 3px; flex: none; }
   .tasklist .tn { display: block; }
   .tasklist .tm { display: block; font-size: 11px; color: var(--muted); }
+  .tasklist .tk { display: block; font-size: 11px; color: #f1dca0; }
+  .tasklist .tk:empty { display: none; }
   .tasklist .sel .tn { color: #ff8fc3; }
   .tasklist .empty { padding: 8px; font-size: 12px; color: var(--muted); }
   .leaflet-tooltip.task-label .lbl-in { border: 1px solid rgba(255,126,182,.6); color: #ffd0e6; }
@@ -76,6 +78,20 @@
   .place { position: absolute; white-space: nowrap; color: rgba(255,255,255,.82); font-weight: 600; letter-spacing: .5px;
     text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 6px rgba(0,0,0,.8); transition: transform .35s ease-out; }
   .leaflet-tooltip.lock-label .lbl-in { color: #f1dca0; font-size: 11px; padding: 0 4px; }
+  /* 左边栏分“地图”和“设置”两页 */
+  .tabs { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; flex: none; }
+  .tabs button { border: 0; border-radius: 0; text-align: center; padding: 6px 0; background: #252931; }
+  .tabs button + button { border-left: 1px solid var(--line); }
+  .tabs button.on { background: #3a3220; color: var(--accent); }
+  .tabs button.warn::after { content: " ●"; color: var(--bad); }   /* 截图文件夹找不到时提醒去设置里看 */
+  aside[data-tab="map"] .tab-settings { display: none !important; }
+  aside[data-tab="settings"] > :not(.tab-settings):not(h1):not(.tabs):not(.tab-both) { display: none !important; }
+  /* 钥匙门搜索结果 */
+  .lockres { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; }
+  .lockres button { display: flex; gap: 6px; align-items: baseline; padding: 4px 8px; font-size: 13px; }
+  .lockres button .k { flex: 1; color: #4ade80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lockres button .w { font-size: 11px; color: var(--muted); flex: none; }
+  .leaflet-tooltip.lockfound-label .lbl-in { font-weight: 700; }
   .leaflet-tooltip.switch-label .lbl-in { color: #f8e58a; }
   .leaflet-tooltip.btr-label .lbl-in { color: #c8d6ff; }
   .leaflet-tooltip.wp-label .lbl-in { border: 1px solid rgba(94,224,208,.6); color: #c9fff8; }
@@ -189,13 +205,43 @@
   .leaflet-tooltip.ex-label { background: none; padding: 0; }
   .ex-label .lbl-in { display: inline-block; background: rgba(14,15,18,.82); padding: 1px 6px; border-radius: 4px;
     transform: rotate(var(--counter, 0deg)); }   /* 不加过渡动画：几百个名字同时转动很卡 */
+
+  /* ---------- HUD 罗盘 (?compass=1)：背景是抠色，程序把这个颜色变透明 ---------- */
+  #compass { display: none; }
+  html.compass, body.compass { background: transparent; }
+  body.compass aside, body.compass .hud, body.compass .navhud, body.compass .toast, body.compass .credit,
+  body.compass .round-ring, body.compass #gear { display: none !important; }
+  body.compass #map { position: absolute; left: -10000px; top: 0; width: 300px; height: 300px; flex: none; }
+  body.compass #compass { display: block; position: fixed; inset: 0; overflow: hidden; background: transparent; color: #f2efe6;
+    font: 12px/1.2 "Microsoft YaHei UI", sans-serif; text-shadow: 0 0 2px #000, 0 0 3px #000, 1px 1px 1px #000; user-select: none; }
+  .cp-bar { position: absolute; left: 0; right: 0; top: 0; height: 32px; }
+  .cp-line { position: absolute; left: 4%; right: 4%; top: 17px; height: 2px; background: rgba(230,227,218,.55); box-shadow: 0 0 2px #000; }
+  .cp-tick { position: absolute; top: 12px; width: 2px; height: 7px; margin-left: -1px; background: rgba(230,227,218,.8); box-shadow: 0 0 2px #000; }
+  .cp-tick.mid { top: 9px; height: 10px; }
+  .cp-tick.big { top: 6px; height: 13px; background: #fff; }
+  .cp-lab { position: absolute; top: 20px; transform: translateX(-50%); font-size: 11px; color: rgba(230,227,218,.85); white-space: nowrap; }
+  .cp-lab.big { font-size: 13px; font-weight: 700; color: #fff; top: 19px; }
+  .cp-lab.north { color: #ff6b5a; }
+  .cp-head { position: absolute; left: 50%; top: 0; transform: translateX(-50%); font: 700 12px Consolas, monospace; color: #d6b25e;
+    background: rgba(14,15,18,.9); border: 1px solid rgba(214,178,94,.7); border-radius: 4px; padding: 0 5px; line-height: 14px;
+    text-shadow: none; z-index: 3; }
+  .cp-item { position: absolute; top: 36px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; white-space: nowrap; }
+  .cp-item svg { display: block; filter: drop-shadow(0 0 2px #000); }
+  .cp-item .n { max-width: 9em; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+  .cp-item .d { font: 700 11px Consolas, monospace; }
+  .cp-item.edge { opacity: .5; }
+  .cp-msg { position: absolute; left: 0; right: 0; top: 36px; text-align: center; color: rgba(230,227,218,.85); }
+  .cp-age { position: absolute; right: 6px; top: 0; font-size: 10px; color: rgba(230,227,218,.75); }
+  .cpgrid { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 10px; align-items: center; font-size: 13px; }
 </style>
 </head>
 <body>
 <aside>
   <h1>塔科夫截图定位地图<small>按截图键即可在地图上标出你的位置</small></h1>
 
-  <section>
+  <div class="tabs" id="asideTabs"><button data-tab="map">地图</button><button data-tab="settings">⚙ 设置</button></div>
+
+  <section class="tab-settings">
     <span class="lbl">截图文件夹（必选）</span>
     <div class="paths" id="shotPaths"><div class="p"><code>文档\Escape from Tarkov\Screenshots</code></div></div>
     <div class="status"><span class="dot" id="shotDot"></span><span id="shotStatus">未连接</span></div>
@@ -210,6 +256,13 @@
     <div class="row">
       <select id="floorSel" title="楼层"></select>
     </div>
+  </section>
+
+  <section id="lockSection">
+    <span class="lbl">钥匙门搜索</span>
+    <input type="text" id="lockSearch" placeholder="搜钥匙名或位置，如 宿舍、314、检查站">
+    <div class="hint" id="lockSearchHint">搜到的门在地图上显示成绿色，不用打开“显示上锁的门”。多个关键词用逗号隔开。</div>
+    <div class="lockres" id="lockResults"></div>
   </section>
 
   <section>
@@ -252,6 +305,42 @@
     </div>
   </section>
 
+  <section id="cpSection" style="display:none">
+    <span class="lbl">HUD 罗盘（悬浮在游戏画面上的方向条）</span>
+    <button id="cpToggle">打开罗盘</button>
+    <div class="status"><span class="dot" id="cpDot"></span><span id="cpStatus">未打开</span></div>
+    <label class="check"><input type="checkbox" id="cpLocked"> 锁定（鼠标穿透；解锁后拖顶上的条移动、拖边缘改宽度）</label>
+    <div class="row">
+      <button id="cpTop" style="text-align:center">放到屏幕顶部居中</button>
+      <button id="cpBottom" style="text-align:center">放到底部居中</button>
+    </div>
+    <div class="row" style="align-items:center">
+      <span class="hint" style="flex:none">不透明度</span>
+      <input type="range" id="cpAlpha" min="60" max="255" step="5" style="flex:1">
+      <span class="hint" id="cpAlphaVal" style="flex:none;width:3em;text-align:right"></span>
+    </div>
+    <div class="row" style="align-items:center">
+      <span class="hint" style="flex:none">可见范围</span>
+      <select id="cpFov" style="flex:1;padding:4px 6px">
+        <option value="90">90°</option><option value="120">120°</option><option value="160">160°</option>
+        <option value="180">180°</option><option value="240">240°</option><option value="360">360°（一圈）</option>
+      </select>
+    </div>
+    <div class="cpgrid">
+      <span class="hint">显示</span><span class="hint">名字</span><span class="hint">距离</span>
+      <label class="check"><input type="checkbox" id="cpLoot"> 物资刷点，半径
+        <input type="number" id="cpLootR" min="5" max="500" step="5" style="width:4em;padding:2px 4px"> 米</label>
+      <input type="checkbox" id="cpLootName" title="显示物资名字"><input type="checkbox" id="cpLootDist" title="显示距离">
+      <label class="check"><input type="checkbox" id="cpTask"> 任务方向</label>
+      <input type="checkbox" id="cpTaskName" title="显示任务名字"><input type="checkbox" id="cpTaskDist" title="显示距离">
+      <label class="check"><input type="checkbox" id="cpTeam"> 队友方向（含标点）</label>
+      <input type="checkbox" id="cpTeamName" title="显示队友名字"><input type="checkbox" id="cpTeamDist" title="显示距离">
+      <label class="check"><input type="checkbox" id="cpEx"> 撤离点 / 转图点</label>
+      <input type="checkbox" id="cpExName" title="显示撤离点名字"><input type="checkbox" id="cpExDist" title="显示距离">
+    </div>
+    <div class="hint">撤离点跟地图上显示的一样（按阵营和出生区，这局用不了的不显示）。物资种类跟“地图显示”里勾的战利品一样；任务是左边勾选的任务。方向按最近一次截图时的朝向，转身后要再截一次图才会更新。</div>
+  </section>
+
   <section id="teamSection">
     <span class="lbl">队友共享位置（密码一样的人自动连在一起）</span>
     <input type="text" id="teamName" maxlength="16" placeholder="你的昵称（队友会看到）">
@@ -285,7 +374,7 @@
     </details>
   </section>
 
-  <section id="asSection" style="display:none">
+  <section id="asSection" class="tab-settings" style="display:none">
     <span class="lbl">自动截图（定时替你按游戏里的截图键）</span>
     <label class="check"><input type="checkbox" id="asOn"> 开启自动截图</label>
     <div class="row" style="align-items:center">
@@ -295,7 +384,7 @@
     <div class="hint" id="asKeyHint">点上面的按钮，再按一下你在游戏里绑定的截图键（键盘上的键或鼠标中键 / 侧键都行）。Esc 是取消，不能绑定。</div>
     <div class="row" style="align-items:center">
       <span class="hint" style="flex:none">每隔</span>
-      <input type="number" id="asSecs" min="2" max="600" step="1" style="width:4.5em;flex:none;padding:4px 6px">
+      <input type="number" id="asSecs" min="0.2" max="600" step="0.1" style="width:4.5em;flex:none;padding:4px 6px">
       <span class="hint" style="flex:1">秒按一次</span>
     </div>
     <label class="check"><input type="checkbox" id="asRaidOnly" checked> 只在局内按（主菜单、匹配、加载时不按）</label>
@@ -303,7 +392,7 @@
     <div class="hint">只在“逃离塔科夫”窗口在最前面时才按，切到别的窗口就自动暂停。<b style="color:var(--warn)">模拟按键可能被游戏当成宏，有封号风险，风险自负。</b></div>
   </section>
 
-  <section>
+  <section class="tab-settings">
     <span class="lbl">游戏日志文件夹（可选，用来自动切换地图）</span>
     <div class="paths" id="logPaths"><div class="p"><code>游戏安装目录\Logs（官方启动器默认 C:\Battlestate Games\Escape from Tarkov\Logs）</code></div></div>
     <div class="status"><span class="dot" id="logDot"></span><span id="logStatus">未连接</span></div>
@@ -322,9 +411,14 @@
     <div class="row" style="align-items:center">
       <span class="hint" style="flex:none">撤离点阵营</span>
       <div class="seg" id="factionSeg" style="flex:1">
-        <button data-f="pmc">PMC</button><button data-f="scav">Scav</button><button data-f="all">全部</button>
+        <button data-f="auto" title="按游戏日志自动判断这局是 PMC 还是 Scav">自动</button><button data-f="pmc">PMC</button><button data-f="scav">Scav</button><button data-f="all">全部</button>
       </div>
     </div>
+    <div class="row" id="entryRow" style="align-items:center;display:none">
+      <span class="hint" style="flex:none">出生区</span>
+      <select id="entrySel" style="flex:1;padding:4px 6px" title="PMC 撤离点按出生的那一侧开放。自动：按这局第一张截图的位置判断"></select>
+    </div>
+    <div class="hint" id="entryInfo" style="display:none"></div>
     <label class="check"><input type="checkbox" id="showEx" checked> 显示撤离点</label>
     <label class="check"><input type="checkbox" id="showTr" checked> 显示转图点</label>
     <label class="check"><input type="checkbox" id="showPlaces" checked> 显示地名</label>
@@ -400,6 +494,16 @@
 
   <section>
     <span class="lbl">任务</span>
+    <button id="questRead" class="primary">从游戏日志读取我的任务</button>
+    <label class="check"><input type="checkbox" id="questAuto"> 游戏里接任务 / 交任务时自动更新勾选</label>
+    <div class="row" style="align-items:center">
+      <span class="hint" style="flex:none">读哪个模式</span>
+      <select id="questMode" style="flex:1;padding:4px 6px">
+        <option value="auto">自动（最近一次进游戏的模式）</option>
+        <option value="Pve">PvE</option><option value="PvpSeason">赛季 PvP</option><option value="Regular">普通 PvP</option>
+      </select>
+    </div>
+    <div class="hint" id="questStatus"></div>
     <input type="text" id="taskSearch" placeholder="搜索任务名 / 商人 / 目标">
     <label class="check"><input type="checkbox" id="taskOnlyMap" checked> 只看当前地图的任务</label>
     <div class="tasklist" id="taskList"></div>
@@ -410,7 +514,7 @@
     <label class="check"><input type="checkbox" id="taskShow" checked> 在地图上显示选中任务的位置</label>
   </section>
 
-  <details>
+  <details class="tab-settings">
     <summary>手动输入 / 测试</summary>
     <section>
       <input type="text" id="manual" placeholder="粘贴截图文件名，或输入 x, y, z">
@@ -418,13 +522,13 @@
     </section>
   </details>
 
-  <details>
+  <details class="tab-settings">
     <summary>使用说明</summary>
     <div class="hint">
-      1. 双击桌面上的 <b>塔科夫地图</b>（或程序目录里的 TarkovMap.exe）。它会在托盘里后台运行，自动找到截图文件夹和游戏日志，不用手动选。找不到时在上面点“更改”填路径。<br>
+      1. 双击桌面上的 <b>塔科夫地图</b>（或程序目录里的 TarkovMap.exe）。它会在托盘里后台运行，自动找到截图文件夹和游戏日志，不用手动选。找不到时在“⚙ 设置”页点“更改”填路径。<br>
       2. 进入战局后按截图键（默认 <b>PrtSc</b>），一两秒内地图上就会出现你的位置和朝向；进战局时会按日志自动切换地图。<br>
       3. 楼层默认按你的高度自动切换，也可以手动选。<br>
-      4. 游戏内小地图：在上面点“打开小地图”，或者右键托盘图标。游戏要设成“无边框窗口”。默认 <b>Ctrl+Alt+M</b> 锁定/解锁（锁定后鼠标会穿过小地图），<b>Ctrl+Alt+H</b> 隐藏，<b>Ctrl+Alt+↑↓</b> 透明度，<b>Ctrl+Alt+Q</b> 关闭小地图，<b>Ctrl+Alt+D</b> 移除下一个路径点。所有快捷键都可以在最下面的“快捷键”里改。<br>
+      4. 游戏内小地图：在上面点“打开小地图”，或者右键托盘图标。游戏要设成“无边框窗口”。默认 <b>Ctrl+Alt+M</b> 锁定/解锁（锁定后鼠标会穿过小地图），<b>Ctrl+Alt+H</b> 隐藏，<b>Ctrl+Alt+↑↓</b> 透明度，<b>Ctrl+Alt+Q</b> 关闭小地图，<b>Ctrl+Alt+D</b> 移除下一个路径点。所有快捷键都可以在“⚙ 设置”页的“快捷键”里改。<br>
       5. “自动清理截图”只处理文件名里带坐标的游戏截图，会移到回收站，需要时可以还原。<br>
       6. 队友共享：填一样的密码点“加入队伍”就能互相看到位置。位置加密后经公共中转服务器发送，能直连时点对点发送。<br>
       7. 完全退出：右键托盘图标 → 退出。<br><br>
@@ -432,20 +536,21 @@
     </div>
   </details>
 
-  <section id="hkSection" style="display:none">
+  <section id="hkSection" class="tab-settings" style="display:none">
     <span class="lbl">快捷键（游戏里也能用）</span>
     <div class="hklist" id="hkList"></div>
     <button id="hkReset" style="text-align:center">恢复默认快捷键</button>
     <div class="hint">点右边的按钮，再按下新的组合键（要带 Ctrl 或 Alt）。按 Esc 取消，按 Delete 清除。</div>
   </section>
 
-  <div class="hint" style="margin-top:auto">地图与坐标校准数据来自 <a href="https://tarkov.dev" target="_blank" style="color:var(--accent)">tarkov.dev</a> 社区项目。</div>
+  <div class="hint tab-both" style="margin-top:auto">地图与坐标校准数据来自 <a href="https://tarkov.dev" target="_blank" style="color:var(--accent)">tarkov.dev</a> 社区项目。</div>
 </aside>
 <div id="map"></div>
 <button id="gear" title="设置">⚙</button>
 <div class="hud" id="hud"></div>
 <div class="credit">地图: tarkov.dev</div>
 <div class="round-ring"></div>
+<div id="compass"></div>
 <div class="toast" id="toast"></div>
 <div class="navhud" id="navHud">
   <svg width="30" height="30" viewBox="-15 -15 30 30" id="navArrow"><path d="M0 -13 L9 9 L0 4 L-9 9 Z" fill="#5ee0d0" stroke="#0b2420" stroke-width="1.5"/></svg>
@@ -455,6 +560,7 @@
 <script src="vendor/leaflet.js"></script>
 <script src="maps-config.js"></script>
 <script src="extracts.js"></script>
+<script src="exit-zones.js"></script>
 <script src="tasks.js"></script>
 <script src="places.js"></script>
 <script>
@@ -490,7 +596,8 @@ const EXTRACTS = window.TARKOV_EXTRACTS || {};
 /* ---------- 点的外观：颜色 / 大小 / 文字大小（存在本地存储，主窗口和小地图共用） ---------- */
 const STYLE_KINDS = [   // [类型, 名字, 默认颜色, 默认文字大小]
   ["pmc", "PMC 撤离点", "#6fbf73", 12], ["scav", "Scav 撤离点", "#5ea8e0", 12], ["shared", "共用/合作撤离点", "#c58be0", 12],
-  ["transit", "转图点", "#e0a040", 12], ["lock", "上锁的门", "#d6b25e", 11], ["switch", "电闸 / 开关", "#f2d14b", 12],
+  ["transit", "转图点", "#e0a040", 12], ["lock", "上锁的门", "#d6b25e", 11], ["lockFound", "搜到的钥匙门", "#4ade80", 12],
+  ["switch", "电闸 / 开关", "#f2d14b", 12],
   ["btr", "BTR 停靠站", "#9fb7ff", 12], ["boss", "Boss 刷新点", "#ff5252", 12], ["hazard", "危险区域", "#ff6e40", 12],
   ["pmcSpawn", "PMC 出生点", "#00e5ff", 11], ["scavSpawn", "Scav 出生点", "#ffab40", 11], ["gun", "固定武器", "#cfd8dc", 11],
   ["task", "任务", "#ff7eb6", 12], ["wp", "路径点", "#5ee0d0", 12], ["place", "地名", "#ffffff", 12.5],
@@ -533,6 +640,13 @@ const postJSON = (url, body) => fetch(url, { method: "POST", headers: { "X-Tarko
   .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "HTTP " + r.status); return d; });
 // 小地图悬浮窗打开的是 /?overlay=1
 const OVERLAY = new URLSearchParams(location.search).has("overlay");
+// HUD 罗盘窗口打开的是 /?compass=1：整套地图逻辑照常跑（地图藏在屏幕外），只显示罗盘条
+const COMPASS = new URLSearchParams(location.search).has("compass");
+if (COMPASS) {
+  document.documentElement.classList.add("compass");
+  document.body.classList.add("compass");
+  document.title = "TarkovCompass";
+}
 if (OVERLAY) {
   document.body.classList.add("overlay");
   document.title = "TarkovMiniMap";
@@ -592,7 +706,8 @@ const state = {
   floor: "auto",
   last: null,          // {x,y,z,qx,qy,qz,qw,time,name}
   trail: [],
-  faction: localStorage.getItem("faction") || "pmc",
+  factionSet: localStorage.getItem("faction") || "auto",   // 自动 / pmc / scav / all
+  faction: "pmc",                                          // 实际用的（自动时按日志判断）
 };
 let map, svgRoot = null, svgGroups = {}, floorTile = null, marker = null, trailLine = null, loadToken = 0, exLayer = null;
 
@@ -775,7 +890,8 @@ function applyFloor() {
   // 当前楼层变了：按楼层过滤 / 变淡的战利品要重画
   const prevFloor = state.curFloor ?? -1;   // 画战利品时还没定楼层的话按地面层画的
   state.curFloor = idx;
-  if (prevFloor !== idx && lootFloorMode() !== "all") drawExtracts();
+  // 钥匙门也按楼层变淡，所以显示着钥匙门时也要重画
+  if (prevFloor !== idx && (lootFloorMode() !== "all" || $("showLocks").checked || lockTerms().length)) drawExtracts();
   for (const [id, g] of Object.entries(svgGroups)) {
     const isBase = g.dataset.base === "1";
     g.style.display = isBase || (layer && layer.svgLayer === id) ? "" : "none";
@@ -799,13 +915,85 @@ function applyFloor() {
 }
 
 /* ---------- 撤离点 ---------- */
+// PMC 撤离点按出生区开放（数据在 exit-zones.js）。出生区：手动选的，或者按这局第一张截图的位置找最近的出生点
+const EXIT_ZONES = window.TARKOV_EXIT_ZONES || {};
+let liveSide = "", liveTag = "";
+const zonesHere = () => EXIT_ZONES[state.mapKey] || EXIT_ZONES[VARIANTS[state.mapKey]] || null;
+function zoneAt(x, z) {
+  const zd = zonesHere();
+  if (!zd) return null;
+  const best = Object.entries(zd.zones).map(([n, pts]) => [n, Math.min(...pts.map(([a, b]) => Math.hypot(a - x, b - z)))]).sort((a, b) => a[1] - b[1]);
+  // 离最近的出生点 80 米以内，并且明显比另一侧近，才算
+  if (!best.length || best[0][1] > 80 || (best[1] && best[1][1] < best[0][1] * 1.5)) return null;
+  return best[0][0];
+}
+// 这一局的出生区记在本地存储里（主窗口、小地图、罗盘共用）：{ tag: 哪一局, map, zone }
+function raidEntry() { try { return JSON.parse(localStorage.getItem("raidEntry") || "null"); } catch { return null; } }
+function currentZone() {
+  const zd = zonesHere();
+  if (!zd) return null;
+  const set = localStorage.getItem("entryZone") || "auto";
+  if (set === "none") return null;
+  if (set !== "auto") return zd.zones[set] ? set : null;
+  const r = raidEntry();
+  return r && r.map === state.mapKey && r.tag === liveTag && zd.zones[r.zone] ? r.zone : null;
+}
+function exitClosed(e) {
+  if (e.f !== "pmc" || state.faction === "scav") return false;
+  const zd = zonesHere(), zone = currentZone();
+  const eps = zd && zone && zd.ex[e.en];
+  return !!eps && !eps.includes(zone);
+}
+// 新的一局的第一张截图：记下出生区
+function noteEntry(p) {
+  if (!liveTag || state.faction === "scav" || !zonesHere()) return;
+  if (p.time && Date.now() - p.time > 2 * 60 * 1000) return;   // 程序刚打开时读到的旧截图不算
+  const r = raidEntry();
+  if (r && r.tag === liveTag) return;
+  const zone = zoneAt(p.x, p.z);
+  localStorage.setItem("raidEntry", JSON.stringify({ tag: liveTag, map: state.mapKey, zone }));
+  renderEntry();
+  if (zone) drawExtracts();
+}
+// 出生区的名字用“能走哪些撤离点”来说，比游戏里的内部名字好懂
+function zoneLabel(n) {
+  const zd = zonesHere(), ex = (EXTRACTS[state.mapKey] || {}).extracts || [];
+  const own = Object.entries(zd.ex).filter(([, eps]) => eps.includes(n)).map(([en]) => (ex.find((e) => e.en === en && e.f !== "scav") || { zh: en }).zh);
+  return own.length ? "能走 " + own.slice(0, 3).join("、") + (own.length > 3 ? " 等" : "") + " 的一侧" : n;
+}
+function renderEntry() {
+  const sel = $("entrySel");
+  if (!sel) return;
+  const zd = zonesHere();
+  const show = !!zd && state.faction !== "scav";
+  $("entryRow").style.display = show ? "" : "none";
+  $("entryInfo").style.display = show ? "" : "none";
+  if (!show) return;
+  const names = Object.keys(zd.zones), set = localStorage.getItem("entryZone") || "auto";
+  const want = ["auto", "none", ...names].join("|");
+  if (sel.dataset.opts !== want) {
+    sel.innerHTML = "";
+    sel.add(new Option("自动（按这局第一张截图）", "auto"));
+    sel.add(new Option("不按出生区筛", "none"));
+    for (const n of names) sel.add(new Option(zoneLabel(n), n));
+    sel.dataset.opts = want;
+  }
+  sel.value = set === "auto" || set === "none" || zd.zones[set] ? set : "auto";
+  const zone = currentZone(), r = raidEntry();
+  let info;
+  if (zone) info = "这局出生在" + zoneLabel(zone) + "，只有另一侧能走的 PMC 撤离点标成灰色（这局用不了）。";
+  else if (sel.value === "none") info = "所有 PMC 撤离点都照常显示。";
+  else if (r && r.tag === liveTag && liveTag) info = "这局第一张截图离出生点太远，判断不出出生区，可以在上面手动选。";
+  else info = "进局后按一次截图键，就能判断出生区，把这局用不了的撤离点标成灰色。";
+  $("entryInfo").textContent = info;
+}
 function visiblePoints() {
   const data = EXTRACTS[state.mapKey];
   if (!data) return [];
   const pts = [];
   if ($("showEx").checked) {
     for (const e of data.extracts) {
-      if (state.faction === "all" || e.f === state.faction || e.f === "shared") pts.push({ ...e, kind: e.f });
+      if (state.faction === "all" || e.f === state.faction || e.f === "shared") pts.push({ ...e, kind: e.f, closed: exitClosed(e) });
     }
   }
   if ($("showTr").checked) for (const t of data.transits) pts.push({ ...t, kind: "transit" });
@@ -826,22 +1014,100 @@ function labelOf(p) {
   let s = p.zh;
   if (p.kind === "scav" && state.faction === "all") s += "（Scav）";
   if (p.paid) s += "（需付费/物品）";
+  if (p.closed) s += "（这局用不了）";
   return s;
 }
+/* ---------- 钥匙门搜索（搜的词存在本地存储，主窗口和小地图一起变） ---------- */
+// 逗号 / 顿号隔开的几个词，任意一个出现在钥匙名或位置名里就算搜到
+const lockTerms = () => (localStorage.getItem("lockSearch") || "").split(/[,，、;；]/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+const lockMatch = (l, terms) => terms.length > 0 && terms.some((t) => ((l.key || "") + " " + (l.short || "")).toLowerCase().includes(t));
+// 门在哪一层（地图有楼层数据时）：返回楼层序号（-1 = 地面/主层），没有楼层数据返回 null
+function lockFloor(l) {
+  const m = MAPS[state.mapKey];
+  if (!m || !(m.layers || []).length || l.y === undefined) return null;
+  return autoFloorIndex(m, l);
+}
+// 楼层名翻成中文：2nd Floor → 2楼，Underground → 地下；主层在有“2楼”的图上叫 1楼
+function floorLabel(idx) {
+  const m = MAPS[state.mapKey], layers = (m && m.layers) || [];
+  if (idx < 0) return layers.some((x) => /^2nd floor/i.test(x.name)) ? "1楼" : "地面层";
+  const n = layers[idx] ? layers[idx].name : "";
+  const f = n.match(/^(\d+)(st|nd|rd|th) floor/i);
+  if (f) return f[1] + "楼";
+  if (/underground|basement|bunker/i.test(n)) return "地下";
+  return n;
+}
+function renderLockResults() {
+  const box = $("lockResults");
+  if (!box) return;
+  const terms = lockTerms();
+  box.innerHTML = "";
+  if (!terms.length) { $("lockSearchHint").style.display = ""; return; }
+  $("lockSearchHint").style.display = "none";
+  const here = ((EXTRACTS[state.mapKey] || {}).locks || []).filter((l) => lockMatch(l, terms));
+  const p = playerHere();
+  if (p) here.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+  for (const l of here) {
+    const b = document.createElement("button");
+    b.innerHTML = '<span class="k"></span><span class="w"></span>';
+    b.children[0].textContent = (l.key || "未知钥匙") + (l.power ? " ⚡" : "");
+    const fl = lockFloor(l);
+    b.children[1].textContent = [l.short && !(l.key || "").includes(l.short) ? l.short : "", fl !== null ? floorLabel(fl) : "",
+      p ? Math.round(Math.hypot(l.x - p.x, l.z - p.z)) + "m" : ""].filter(Boolean).join(" · ");
+    b.title = "在地图上定位到这扇门";
+    b.onclick = () => { if (map) map.panTo(toLatLng(l.x, l.z)); b.blur(); };
+    box.appendChild(b);
+  }
+  // 其他地图上也有的，点一下切过去
+  const others = ORDER.filter((k) => k !== state.mapKey && !VARIANTS[k] && EXTRACTS[k] && MAPS[k])
+    .map((k) => [k, (EXTRACTS[k].locks || []).filter((l) => lockMatch(l, terms)).length]).filter(([, n]) => n);
+  if (!here.length) {
+    const d = document.createElement("div");
+    d.className = "hint";
+    d.textContent = others.length ? "这张图上没有搜到。" : "没有搜到，换个关键词试试（钥匙名里的数字、地点都可以）。";
+    box.appendChild(d);
+  }
+  for (const [k, n] of others) {
+    const b = document.createElement("button");
+    b.innerHTML = '<span class="k" style="color:var(--text)"></span><span class="w"></span>';
+    b.children[0].textContent = "→ " + (NAMES[k] || k).split(" ")[0];
+    b.children[1].textContent = n + " 扇";
+    b.onclick = () => { setMap(k, true); b.blur(); };
+    box.appendChild(b);
+  }
+}
+{
+  let t = null;
+  $("lockSearch").value = localStorage.getItem("lockSearch") || "";
+  $("lockSearch").oninput = () => {
+    clearTimeout(t);
+    t = setTimeout(() => { localStorage.setItem("lockSearch", $("lockSearch").value.trim()); drawExtracts(); renderLockResults(); }, 200);
+  };
+  window.addEventListener("storage", (e) => {
+    if (e.key !== "lockSearch") return;
+    if (document.activeElement !== $("lockSearch")) $("lockSearch").value = e.newValue || "";
+    drawExtracts(); renderLockResults();
+  });
+}
+
 function drawExtracts() {
+  renderLockResults();
   if (!map) return;
   if (exLayer) map.removeLayer(exLayer);
   exLayer = L.layerGroup().addTo(map);
   const showLabels = $("lblEx").checked;
+  renderEntry();
   for (const p of visiblePoints()) {
-    const color = FACTION_COLOR[p.kind] || "#ccc";
+    // 这局用不了的（出生在另一侧）：灰色、半透明
+    const color = p.closed ? "#777" : FACTION_COLOR[p.kind] || "#ccc";
     if (p.o && p.o.length >= 3) {
-      L.polygon(p.o.map(([x, z]) => toLatLng(x, z)), { color, weight: 1.5, opacity: .9, fillColor: color, fillOpacity: .18, interactive: false }).addTo(exLayer);
+      L.polygon(p.o.map(([x, z]) => toLatLng(x, z)), { color, weight: 1.5, opacity: p.closed ? .4 : .9, fillColor: color, fillOpacity: p.closed ? .06 : .18, interactive: false }).addTo(exLayer);
     }
     const k = STYLE[p.kind] ? p.kind : "pmc", r = 6 * sz(k), css = lblCss(k, false);
-    const cm = L.circleMarker(toLatLng(p.x, p.z), { radius: r, color: "#111", weight: 2, fillColor: color, fillOpacity: 1 }).addTo(exLayer);
+    const cm = L.circleMarker(toLatLng(p.x, p.z), { radius: r, color: "#111", weight: 2, fillColor: color, fillOpacity: 1, opacity: p.closed ? .5 : 1 }).addTo(exLayer);
+    if (p.closed) cm.setStyle({ fillOpacity: .45 });
     const tip = `<span class="lbl-in" style="${css}">${esc(labelOf(p))}` + (p.en && p.en !== p.zh ? `<br><span style="color:#999">${esc(p.en)}</span>` : "") + "</span>";
-    if (showLabels) cm.bindTooltip(`<span class="lbl-in" style="${css}">${esc(labelOf(p))}</span>`, { permanent: true, direction: "top", offset: [0, -r], className: "ex-label" });
+    if (showLabels) cm.bindTooltip(`<span class="lbl-in" style="${css}">${esc(labelOf(p))}</span>`, { permanent: true, direction: "top", offset: [0, -r], className: "ex-label", opacity: p.closed ? .5 : .9 });
     else cm.bindTooltip(tip, { direction: "top", offset: [0, -r], className: "ex-label" });
   }
   drawPOIs();
@@ -936,12 +1202,20 @@ function drawPOIs() {
   if ($("showGuns").checked) {
     for (const g of data.guns || []) poiMarker("gun", g.x, g.z, [22, 16], g.n, esc(g.n) + "<br><span style='color:#bbb'>固定武器（可以上去用）</span>", $("lblGuns").checked, "gun-label");
   }
-  if ($("showLocks").checked) {
-    for (const l of data.locks || []) {
-      const what = l.t === "trunk" ? "上锁的后备箱" : "上锁的门";
-      const tip = `${esc(l.key || "未知钥匙")}<br><span style="color:#bbb">${what}${l.power ? " · 需要先通电" : ""}</span>`;
-      poiMarker("lock", l.x, l.z, [18, 18], (l.short || l.key) + (l.power ? " ⚡" : ""), tip, $("lblLocks").checked, "lock-label");
-    }
+  // 上锁的门：搜到的用绿色、大一点、一直显示全名（不管“显示上锁的门”开没开）；其他的照常
+  // 有楼层的地图（比如疗养院）：不在当前楼层的门变半透明，名字后面标上几楼，免得 2、3 楼的门叠在 1 楼平面图上对不上
+  const terms = lockTerms();
+  const curFloor = state.curFloor ?? -1;
+  for (const l of data.locks || []) {
+    const hit = lockMatch(l, terms);
+    if (!hit && !$("showLocks").checked) continue;
+    const fl = lockFloor(l), other = fl !== null && fl !== curFloor;
+    const fTag = other ? "（" + floorLabel(fl) + "）" : "";
+    const what = l.t === "trunk" ? "上锁的后备箱" : "上锁的门";
+    const tip = `${esc(l.key || "未知钥匙")}<br><span style="color:#bbb">${what}${fl !== null ? " · " + floorLabel(fl) : ""}${l.power ? " · 需要先通电" : ""}</span>`;
+    const extra = { icon: "lock", dim: other };
+    if (hit) poiMarker("lockFound", l.x, l.z, [22, 22], (l.key || l.short) + fTag + (l.power ? " ⚡" : ""), tip, true, "lockfound-label", extra);
+    else poiMarker("lock", l.x, l.z, [18, 18], (l.short || l.key) + fTag + (l.power ? " ⚡" : ""), tip, $("lblLocks").checked, "lock-label", extra);
   }
   if ($("showSwitches").checked) {
     for (const s of data.switches || []) poiMarker("switch", s.x, s.z, [20, 20], s.n, esc(s.n) + "<br><span style='color:#bbb'>电闸 / 开关</span>", $("lblSwitches").checked, "switch-label");
@@ -1019,7 +1293,7 @@ function renderNear() {
   const box = $("nearList");
   const p = state.last;
   if (!p || p.mapKey !== state.mapKey) { box.innerHTML = '<span class="hint">有位置后显示</span>'; return; }
-  const pts = visiblePoints().map((e) => ({ e, d: Math.hypot(e.x - p.x, e.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 4);
+  const pts = visiblePoints().filter((e) => !e.closed).map((e) => ({ e, d: Math.hypot(e.x - p.x, e.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 4);
   if (!pts.length) { box.innerHTML = '<span class="hint">这张图没有撤离点数据</span>'; return; }
   box.innerHTML = "";
   for (const { e, d } of pts) {
@@ -1061,7 +1335,7 @@ function renderHud() {
     }
     return;
   }
-  const pts = showEx ? visiblePoints().map((e) => ({ e, d: Math.hypot(e.x - p.x, e.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 2) : [];
+  const pts = showEx ? visiblePoints().filter((e) => !e.closed).map((e) => ({ e, d: Math.hypot(e.x - p.x, e.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 2) : [];
   for (const { e, d } of pts) {
     const row = document.createElement("div");
     row.className = "row2";
@@ -1097,13 +1371,16 @@ const geo = (k) => GEO[k] || k;
 const tasksState = { ids: new Set(), show: true };
 let taskLayer = null;
 
-const taskOnMap = (t, key) => t.obj.some((o) => o.zones.some((z) => geo(z.m) === geo(key)) || o.locs.some((l) => geo(l.m) === geo(key)));
+// 任务和这张图有关：有标点在这张图上，或者任务目标是在这张图上完成（比如“在海关击杀”，没有具体位置）
+const taskOnMap = (t, key) => t.maps.some((m) => geo(m) === geo(key)) ||
+  t.obj.some((o) => o.zones.some((z) => geo(z.m) === geo(key)) || o.locs.some((l) => geo(l.m) === geo(key)));
 
 function renderTaskList() {
   const box = $("taskList");
   const q = $("taskSearch").value.trim().toLowerCase();
   const onlyMap = $("taskOnlyMap").checked;
-  let list = TASKS.filter((t) => t.obj.length);
+  // 有地图标点的，和要在某张图上完成但没有具体位置的（击杀、撤离之类）都列出来
+  let list = TASKS.filter((t) => t.obj.length || t.maps.length || tasksState.ids.has(t.id));
   if (onlyMap) list = list.filter((t) => taskOnMap(t, state.mapKey));
   if (q) list = list.filter((t) => (t.n + " " + t.en + " " + t.trader + " " + t.obj.map((o) => o.d).join(" ")).toLowerCase().includes(q));
   // 已选的排在前面
@@ -1118,17 +1395,20 @@ function renderTaskList() {
     cb.type = "checkbox"; cb.checked = sel;
     cb.onchange = () => { cb.checked ? tasksState.ids.add(t.id) : tasksState.ids.delete(t.id); saveTasks(); renderTaskList(); drawTasks(); };
     const txt = document.createElement("span");
-    txt.innerHTML = '<span class="tn"></span><span class="tm"></span>';
+    txt.innerHTML = '<span class="tn"></span><span class="tm"></span><span class="tk"></span>';
     txt.children[0].textContent = t.n || t.en;
     const otherMaps = t.maps.filter((m) => geo(m) !== geo(state.mapKey) && NAMES[m]).map((m) => NAMES[m].split(" ")[0]);
-    txt.children[1].textContent = `${t.trader} · ${t.lvl ? "Lv." + t.lvl : "无等级要求"}${t.kappa ? " · Kappa" : ""}` +
+    txt.children[1].textContent = t.trader + (t.kappa ? " · Kappa" : "") +
       (t.faction && t.faction !== "Any" ? " · 仅" + t.faction : "") +
-      (otherMaps.length && !onlyMap ? " · " + [...new Set(otherMaps)].join("/") : "");
+      (otherMaps.length && !onlyMap ? " · " + [...new Set(otherMaps)].join("/") : "") +
+      (t.obj.length ? "" : " · 没有具体位置");
+    // 可能需要的钥匙（“A 或 B” = 有其中一把就行）
+    if ((t.keys || []).length) txt.children[2].textContent = "🔑 可能需要：" + t.keys.join("；");
     txt.title = t.en;
     lab.append(cb, txt);
     box.appendChild(lab);
   }
-  const n = tasksState.ids.size;
+  const n = [...tasksState.ids].filter((id) => TASK_BY_ID.has(id)).length;
   const here = [...tasksState.ids].filter((id) => TASK_BY_ID.has(id) && taskOnMap(TASK_BY_ID.get(id), state.mapKey)).length;
   $("taskCount").textContent = n ? `已选 ${n} 个任务，${here} 个在这张图` : "未选任务";
 }
@@ -1149,7 +1429,8 @@ function drawTasks() {
     for (const o of t.obj) {
       const oi = t.obj.indexOf(o);
       const go = () => setTarget({ type: "task", id, oi });   // 点任务点 = 导航过去
-      const desc = esc(name) + "<br><span style='color:#bbb'>" + esc((o.opt ? "（可选）" : "") + o.d) + "</span>";
+      const desc = esc(name) + "<br><span style='color:#bbb'>" + esc((o.opt ? "（可选）" : "") + o.d) + "</span>" +
+        (o.keys ? "<br><span style='color:#f1dca0'>🔑 需要：" + esc(o.keys.join("；")) + "</span>" : "");
       for (const z of o.zones) {
         if (geo(z.m) !== key) continue;
         if (z.o && z.o.length >= 3) {
@@ -1511,6 +1792,7 @@ function setPosition(p, isNew) {
   p.mapKey = state.mapKey;
   state.last = p;
   if (isNew) {
+    noteEntry(p);
     state.trail.push({ x: p.x, z: p.z });
     if (state.trail.length > 500) state.trail.shift();
   }
@@ -1518,12 +1800,14 @@ function setPosition(p, isNew) {
   applyFloor();
   renderPos();
   renderNear();
+  renderLockResults();   // 搜到的门按离你远近排
   // 主窗口和小地图各自判断，结果一样（都换到同一个“下一个”），不会多跳
   if (isNew) chainAdvance(p);
   updateNav();
   renderWpList();
   if (window.drawTeam) drawTeam();   // 指向队友的箭头跟着自己的位置走
   if (isNew && window.teamOnPosition) teamOnPosition(p);   // 发给队友
+  renderCompass();
 }
 function renderPos() {
   const p = state.last;
@@ -1562,14 +1846,21 @@ fillMapSelect();
 setMap(state.mapKey, true);
 $("clearTrail").onclick = () => { state.trail = state.last ? [{ x: state.last.x, z: state.last.z }] : []; if (state.last) drawPlayer(state.last, false); };
 $("trail").onchange = () => state.last && drawPlayer(state.last, false);
-function setFaction(f) {
-  state.faction = f;
-  localStorage.setItem("faction", f);
-  for (const b of $("factionSeg").children) b.classList.toggle("on", b.dataset.f === f);
+// 自动：按游戏日志里这局用的角色（PMC / Scav）；日志读不到时按 PMC
+function effFaction() { return state.factionSet === "auto" ? (liveSide === "scav" ? "scav" : "pmc") : state.factionSet; }
+function setFaction(f, save = true) {
+  state.factionSet = f;
+  if (save) localStorage.setItem("faction", f);
+  state.faction = effFaction();
+  for (const b of $("factionSeg").children) {
+    b.classList.toggle("on", b.dataset.f === f);
+    if (b.dataset.f === "auto") b.textContent = f === "auto" && liveSide ? "自动·" + (liveSide === "scav" ? "Scav" : "PMC") : "自动";
+  }
   drawExtracts();
 }
-for (const b of $("factionSeg").children) b.onclick = () => setFaction(b.dataset.f);
-for (const b of $("factionSeg").children) b.classList.toggle("on", b.dataset.f === state.faction);
+for (const b of $("factionSeg").children) b.onclick = () => { setFaction(b.dataset.f); b.blur(); };
+setFaction(state.factionSet, false);
+$("entrySel").onchange = () => { localStorage.setItem("entryZone", $("entrySel").value); $("entrySel").blur(); drawExtracts(); };
 // 每种名称单独开关；以前只有一个“显示名称”，没单独设置过的沿用它
 const LABEL_TOGGLES = ["lblEx", "lblLocks", "lblSwitches", "lblBtr", "lblTasks", "lblWp", "lblBoss", "lblGuns", "lblLoot", "lblTeam"];
 const LAYER_TOGGLES = ["showEx", "showTr", "showPlaces", "showLocks", "showSwitches", "showBtr", "showBoss", "showHazards", "showPmcSpawns", "showScavSpawns", "showGuns",
@@ -1680,6 +1971,41 @@ renderTaskList();
 loadTasks();
 setInterval(loadTasks, 2000);   // 另一个窗口改了选择时同步过来
 
+// 从游戏的通知日志读“接了还没交”的任务（只读日志文件）
+{
+  const renderQuest = (d, msg) => {
+    if (document.activeElement !== $("questAuto")) $("questAuto").checked = !!d.auto;
+    if (document.activeElement !== $("questMode")) $("questMode").value = d.modeSetting || "auto";
+    if (!d.logsOk) { $("questStatus").textContent = "找不到游戏日志文件夹，没法读任务。"; return; }
+    const MODE_ZH = { Pve: "PvE", PvpSeason: "赛季 PvP", Regular: "普通 PvP" };
+    const mode = MODE_ZH[d.mode] || "所有模式";
+    const known = (d.active || []).filter((id) => TASK_BY_ID.has(id)).length;
+    $("questStatus").textContent = (msg ? msg + " " : "") +
+      (d.events ? `${mode}：日志里有 ${known} 个进行中的任务` + (d.oldest ? `（日志从 ${d.oldest} 开始，更早接的任务要自己补勾）` : "") + "。"
+                : `${mode}：日志里还没有这个模式的任务记录（在游戏里接 / 交一次任务后就有了）。`);
+  };
+  const loadQuest = () => fetch("/api/quests").then((r) => r.json()).then((d) => renderQuest(d)).catch(() => {});
+  const afterApply = (d) => {
+    renderQuest(d, d.added !== undefined ? `已勾上 ${d.added} 个，去掉 ${d.removed} 个已完成 / 失败的。` : "");
+    tasksLocalChange = 0;
+    loadTasks();
+  };
+  $("questRead").onclick = () => {
+    $("questRead").blur();
+    postJSON("/api/quests", { apply: true }).then(afterApply).catch((e) => alert(e.message));
+  };
+  $("questMode").onchange = () => {
+    postJSON("/api/quests", { mode: $("questMode").value }).then(afterApply).catch((e) => alert(e.message));
+    $("questMode").blur();
+  };
+  $("questAuto").onchange = () => {
+    postJSON("/api/quests", { auto: $("questAuto").checked }).then(afterApply).catch((e) => alert(e.message));
+    $("questAuto").blur();
+  };
+  loadQuest();
+  setInterval(loadQuest, 15000);
+}
+
 /* ---------- 路径点 / 导航 ---------- */
 $("wpAdd").onclick = () => setAdding(!addingWp);
 $("navSel").onchange = () => {
@@ -1723,7 +2049,7 @@ $("cleanOld").onclick = async () => {
 };
 
 /* ---------- 游戏内小地图开关（只在主页面显示） ---------- */
-if (!OVERLAY) {
+if (!OVERLAY && !COMPASS) {
   $("ovSection").style.display = "";
   let ovState = "stopped";
   const renderOv = (s) => {
@@ -1878,7 +2204,7 @@ if (!OVERLAY) {
   }, true);
   showKey();
   $("asSecs").onchange = () => {
-    const v = Math.max(2, Math.min(600, Math.round(+$("asSecs").value || 10)));
+    const v = Math.round(Math.max(0.2, Math.min(600, +$("asSecs").value || 10)) * 10) / 10;
     $("asSecs").value = v;
     saveAs({ secs: v });
     $("asSecs").blur();
@@ -1951,6 +2277,161 @@ if (!OVERLAY) {
   setInterval(loadHk, 3000);   // 小地图开关后状态会变
 }
 
+/* ---------- HUD 罗盘 ---------- */
+// 设置存在本地存储（所有窗口共用），罗盘窗口收到 storage 事件马上重画
+const CP_DEF = { fov: 180, loot: true, lootR: 60, lootName: true, lootDist: true, task: true, taskName: true, taskDist: true,
+  team: true, teamName: true, teamDist: true, ex: true, exName: true, exDist: true };
+function loadCp() {
+  try { return { ...CP_DEF, ...JSON.parse(localStorage.getItem("compassCfg") || "{}") }; } catch { return { ...CP_DEF }; }
+}
+let CP = loadCp();
+const wrap180 = (d) => ((d % 360) + 540) % 360 - 180;
+// 屏幕上的角度（0 = 右，顺时针），和 headingDeg 同一套
+function screenAngle(p, x, z) {
+  const a = map.project(toLatLng(p.x, p.z), 0), b = map.project(toLatLng(x, z), 0);
+  return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+}
+function compassItems(p) {
+  const out = [];
+  const add = (kind, x, z, name, color, glyph) => out.push({ kind, x, z, name, color, glyph, d: Math.hypot(x - p.x, z - p.z) });
+  if (CP.task) for (const t of arrowTargets(p)) if (t.ref.type === "task") add("task", t.x, t.z, t.name, TASK_COLOR, "!");
+  // 撤离点 / 转图点：跟地图上显示的一样（阵营、出生区），这局用不了的不显示
+  if (CP.ex) for (const e of visiblePoints()) if (!e.closed) add("ex", e.x, e.z, e.zh, FACTION_COLOR[e.kind] || "#ccc", "");
+  if (CP.team && window.teamCompassRows) for (const t of teamCompassRows(p)) add("team", t.x, t.z, t.name, t.color, "");
+  const loot = CP.loot && EXTRACTS[state.mapKey] && EXTRACTS[state.mapKey].loot;
+  if (loot) {
+    const r = Math.max(5, +CP.lootR || 60), mode = lootFloorMode(), list = [];
+    const ok = (x, z, y) => Math.hypot(x - p.x, z - p.z) <= r && (mode === "all" || lootOnFloor(x, z, y));
+    for (const [t, box, name, ch] of LOOT_TYPES) {
+      if (!$(box).checked) continue;
+      for (const [x, z, , y] of (loot.c && loot.c[t]) || []) if (ok(x, z, y)) list.push(["c_" + t, x, z, name, ch]);
+    }
+    for (const [g, box, , ch] of LOOT_ITEM_GROUPS) {
+      if (!$(box).checked) continue;
+      for (const [x, z, names, , y] of (loot.v && loot.v[g]) || []) if (ok(x, z, y)) list.push(["v_" + g, x, z, names[0], ch]);
+    }
+    list.sort((a, b) => Math.hypot(a[1] - p.x, a[2] - p.z) - Math.hypot(b[1] - p.x, b[2] - p.z));
+    for (const [k, x, z, name, ch] of list.slice(0, 16)) add("loot", x, z, name, (STYLE[k] || { c: "#e0c070" }).c, ch);
+  }
+  return out;
+}
+function cpIcon(it) {
+  const c = it.color;
+  if (it.kind === "team") return `<svg width="16" height="16" viewBox="-8 -8 16 16"><path d="M0 -7 L6 5 L0 2 L-6 5 Z" fill="${c}" stroke="#000" stroke-width="1.2"/></svg>`;
+  if (it.kind === "ex") return `<svg width="16" height="16" viewBox="-8 -8 16 16"><circle r="6.5" fill="${c}" stroke="#000" stroke-width="1.2"/><path d="M0 -4 L3.5 0 L1.3 0 L1.3 4 L-1.3 4 L-1.3 0 L-3.5 0 Z" fill="#000"/></svg>`;
+  if (it.kind === "task") return `<svg width="16" height="16" viewBox="-8 -8 16 16"><circle r="6.5" fill="${c}" stroke="#000" stroke-width="1.2"/><text y="3.6" text-anchor="middle" font-size="10" font-weight="700" fill="#000">!</text></svg>`;
+  return `<svg width="16" height="16" viewBox="-8 -8 16 16"><rect x="-6" y="-6" width="12" height="12" rx="2" fill="${c}" stroke="#000" stroke-width="1.2"/><text y="3.6" text-anchor="middle" font-size="9" font-weight="700" fill="#000" font-family="Microsoft YaHei UI">${esc(it.glyph || "")}</text></svg>`;
+}
+const CP_DIRS = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
+function renderCompass() {
+  if (!COMPASS) return;
+  const box = $("compass");
+  const W = box.clientWidth || window.innerWidth, Hpx = box.clientHeight || window.innerHeight;
+  const fov = Math.max(60, Math.min(360, +CP.fov || 180)), half = fov / 2;
+  const pxPerDeg = W * 0.92 / fov;
+  const xOf = (rel) => W / 2 + rel * pxPerDeg;
+  const p = playerHere();
+  let html = `<div class="cp-bar"><div class="cp-line"></div>`;
+  if (!p || !map) { box.innerHTML = html + `</div><div class="cp-msg">按截图键定位后显示方向</div>`; return; }
+  const H = headingDeg(p);
+  const B = ((H + 90) % 360 + 360) % 360;   // 地图上方 = 北，顺时针算度数
+  for (let b = Math.ceil((B - half) / 5) * 5; b <= B + half; b += 5) {
+    const rel = b - B;
+    if (fov >= 360 && rel >= half) continue;   // 一圈时两头别重复
+    const deg = ((b % 360) + 360) % 360, x = xOf(rel);
+    if (deg % 45 === 0) {
+      html += `<div class="cp-tick big" style="left:${x}px"></div><div class="cp-lab big${deg === 0 ? " north" : ""}" style="left:${x}px">${CP_DIRS[deg / 45]}</div>`;
+    } else if (deg % 15 === 0) {
+      html += `<div class="cp-tick mid" style="left:${x}px"></div>`;
+      if (pxPerDeg * 15 > 28) html += `<div class="cp-lab" style="left:${x}px">${deg}</div>`;
+    } else if (pxPerDeg * 5 > 6) html += `<div class="cp-tick" style="left:${x}px"></div>`;
+  }
+  html += `<div class="cp-head">${Math.round(B) % 360}°</div>`;
+  if (p.time) {
+    const s = Math.round((Date.now() - p.time) / 1000);
+    if (s >= 5 && s < 3600) html += `<div class="cp-age">${s < 60 ? s + "秒前" : Math.round(s / 60) + "分钟前"}</div>`;
+  }
+  html += "</div>";
+  // 离正前方近的先摆；文字和已经摆好的重叠就往下挪一行，放不下就只画图标
+  const show = { ex: [CP.exName, CP.exDist], loot: [CP.lootName, CP.lootDist], task: [CP.taskName, CP.taskDist], team: [CP.teamName, CP.teamDist] };
+  const items = compassItems(p).map((it) => ({ ...it, rel: wrap180(screenAngle(p, it.x, it.z) - H) }))
+    .sort((a, b) => Math.abs(a.rel) - Math.abs(b.rel));
+  const blockH = 28, nRows = Math.max(1, Math.floor((Hpx - 52) / blockH));
+  const rows = Array.from({ length: nRows }, () => []);
+  const textW = (t) => [...String(t)].reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 11.5 : 6.6), 0);
+  for (const it of items) {
+    const edge = fov < 360 && Math.abs(it.rel) > half;
+    const x = edge ? (it.rel > 0 ? W - 10 : 10) : xOf(it.rel);
+    const [sn, sd] = show[it.kind];
+    let lines = edge ? [] : [sn && ["n", it.name], sd && ["d", Math.round(it.d) + "m"]].filter(Boolean);
+    let row = 0;
+    if (lines.length) {
+      const w = Math.min(Math.max(...lines.map(([, t]) => textW(t))), 9 * 11.5) + 8;
+      row = rows.findIndex((rs) => rs.every(([a, b]) => x + w / 2 < a || x - w / 2 > b));
+      if (row < 0) lines = []; else rows[row].push([x - w / 2, x + w / 2]);
+    }
+    html += `<div class="cp-item${edge ? " edge" : ""}" style="left:${x}px">${cpIcon(it)}` +
+      (row > 0 ? `<div style="height:${row * blockH}px"></div>` : "") +
+      lines.map(([c, t]) => `<span class="${c}" style="color:${it.color}">${esc(t)}</span>`).join("") + "</div>";
+  }
+  box.innerHTML = html;
+}
+if (COMPASS) {
+  setInterval(renderCompass, 1000);   // 队友位置、“几秒前”
+  window.addEventListener("resize", renderCompass);
+  window.addEventListener("storage", (e) => { if (e.key === "compassCfg") { CP = loadCp(); renderCompass(); } });
+}
+// 主窗口里的罗盘设置
+if (!OVERLAY && !COMPASS) {
+  $("cpSection").style.display = "";
+  const pct = (a) => Math.round(a / 255 * 100) + "%";
+  let cpState = "stopped";
+  const renderCp = (d) => {
+    cpState = d.state;
+    const on = d.state === "running";
+    setStatus("cp", on ? "ok" : "", on ? (d.locked ? "已打开 · 已锁定" : "已打开 · 没锁定，可以拖动") : "未打开");
+    $("cpToggle").textContent = on ? "关闭罗盘" : "打开罗盘";
+    if (document.activeElement !== $("cpLocked")) $("cpLocked").checked = !!d.locked;
+    if (document.activeElement !== $("cpAlpha")) { $("cpAlpha").value = d.alpha; $("cpAlphaVal").textContent = pct(d.alpha); }
+  };
+  const cpLoad = () => fetch("/api/compass/settings").then((r) => r.json()).then(renderCp).catch(() => setStatus("cp", "bad", "连不上本地服务"));
+  const cpSave = (patch) => postJSON("/api/compass/settings", patch).then(renderCp).catch((e) => alert(e.message));
+  const cpCmd = (c) => postJSON("/api/compass/" + c).then(() => setTimeout(cpLoad, 300)).catch((e) => alert(e.message));
+  $("cpToggle").onclick = () => { cpCmd(cpState === "running" ? "stop" : "start"); $("cpToggle").blur(); };
+  $("cpTop").onclick = () => { cpCmd("top"); $("cpTop").blur(); };
+  $("cpBottom").onclick = () => { cpCmd("bottom"); $("cpBottom").blur(); };
+  $("cpLocked").onchange = () => { cpSave({ locked: $("cpLocked").checked }); $("cpLocked").blur(); };
+  $("cpAlpha").oninput = () => { $("cpAlphaVal").textContent = pct(+$("cpAlpha").value); };
+  $("cpAlpha").onchange = () => { cpSave({ alpha: +$("cpAlpha").value }); $("cpAlpha").blur(); };
+  const saveCp = () => localStorage.setItem("compassCfg", JSON.stringify(CP));
+  $("cpFov").value = String(CP.fov);
+  $("cpFov").onchange = () => { CP.fov = +$("cpFov").value; saveCp(); $("cpFov").blur(); };
+  for (const k of ["loot", "lootName", "lootDist", "task", "taskName", "taskDist", "team", "teamName", "teamDist", "ex", "exName", "exDist"]) {
+    const el = $("cp" + k[0].toUpperCase() + k.slice(1));
+    el.checked = !!CP[k];
+    el.onchange = () => { CP[k] = el.checked; saveCp(); el.blur(); };
+  }
+  $("cpLootR").value = CP.lootR;
+  $("cpLootR").onchange = () => {
+    const v = Math.max(5, Math.min(500, Math.round(+$("cpLootR").value || 60)));
+    $("cpLootR").value = v; CP.lootR = v; saveCp(); $("cpLootR").blur();
+  };
+  cpLoad();
+  setInterval(cpLoad, 2000);
+}
+
+/* ---------- 左边栏分两页：地图 / 设置（记住上次在哪页，两个窗口共用） ---------- */
+{
+  const aside = document.querySelector("aside");
+  const setTab = (t) => {
+    aside.dataset.tab = t;
+    for (const b of $("asideTabs").children) b.classList.toggle("on", b.dataset.tab === t);
+    localStorage.setItem("asideTab", t);
+  };
+  for (const b of $("asideTabs").children) b.onclick = () => { setTab(b.dataset.tab); aside.scrollTop = 0; b.blur(); };
+  setTab(localStorage.getItem("asideTab") === "settings" ? "settings" : "map");
+}
+
 /* ---------- 左边各栏折叠（默认只展开“地图”，记住每栏的开合） ---------- */
 for (const sec of document.querySelectorAll("aside > section")) {
   const head = sec.firstElementChild;
@@ -1987,7 +2468,9 @@ window.addEventListener("storage", (e) => {
   } else if (e.key === "mapKey") {
     if (e.newValue && MAPS[e.newValue] && e.newValue !== state.mapKey) setMap(e.newValue, true);
   } else if (e.key === "faction") {
-    if (e.newValue && e.newValue !== state.faction) setFaction(e.newValue);
+    if (e.newValue && e.newValue !== state.factionSet) setFaction(e.newValue, false);
+  } else if (e.key === "raidEntry" || e.key === "entryZone") {
+    drawExtracts();
   } else if (SYNC_TOGGLES.includes(e.key) && $(e.key)) {
     $(e.key).checked = e.newValue === "1";
     redrawFor(e.key);
@@ -2049,6 +2532,9 @@ async function waitLive() {
 }
 function handleLive(L) {
   {
+    const setBtn = document.querySelector('#asideTabs [data-tab="settings"]');
+    setBtn.classList.toggle("warn", !L.shotsOk);
+    setBtn.title = L.shotsOk ? "" : "找不到截图文件夹，点这里设置";
     setStatus("shot", L.shotsOk ? "ok" : "bad", L.shotsOk
       ? "正在自动监视" + (L.deleted ? `（已${L.permanentDelete ? "删除" : "移到回收站"} ${L.deleted} 张）` : "")
       : "找不到这个文件夹（游戏里截过一次图才会出现）");
@@ -2067,6 +2553,12 @@ function handleLive(L) {
     }
     liveRaid = L.raid;
     liveKey = key;
+    // 这局是 PMC 还是 Scav、是哪一局（用来记出生区）
+    const side = L.side || "", tag = L.raidTag || "";
+    if (side !== liveSide || tag !== liveTag) {
+      liveSide = side; liveTag = tag;
+      setFaction(state.factionSet, false);
+    }
     if (L.pos && L.seq !== liveSeq) {
       const first = liveSeq === null;
       const p = { ...L.pos };

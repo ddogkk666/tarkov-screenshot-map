@@ -203,14 +203,18 @@ class LauncherContext : ApplicationContext {
 
   void AutoShotTick() {
     if (server == null) return;
-    bool on, raidOnly; string keyName; int secs;
+    bool on, raidOnly; string keyName; double secs;
     server.AutoShotSettings(out on, out keyName, out secs, out raidOnly);
+    // 检查的频率跟着按键间隔走：间隔 0.2 秒就每 0.2 秒看一次；间隔长于 1 秒时每秒看一次（状态显示别太慢）；没开时每秒一次
+    int want = on ? Math.Max(50, Math.Min(1000, (int)Math.Round(secs * 1000))) : 1000;
+    if (autoTimer.Interval != want) autoTimer.Interval = want;
     if (!on) { server.AutoShotStatus = "off"; return; }
     if (!GameInFront()) { server.AutoShotStatus = "waiting"; lastAutoShot = Environment.TickCount; return; }   // 切回游戏后等满间隔再按
     // 只在局内按：日志显示在主菜单 / 匹配 / 加载时不按（读不到日志时没法判断，照常按）
     if (raidOnly && server.LogsAvailable && !server.InRaid) { server.AutoShotStatus = "menu"; lastAutoShot = Environment.TickCount; return; }
     server.AutoShotStatus = "running";
-    if (Environment.TickCount - lastAutoShot < secs * 1000) return;
+    // 定时器会差几毫秒，留半个检查周期的余量，免得刚好差一点就要等到下一轮（间隔变成两倍）
+    if (Environment.TickCount - lastAutoShot < (int)(secs * 1000) - want / 2) return;
     lastAutoShot = Environment.TickCount;
     Keys key;
     if (!Enum.TryParse(keyName, out key) || key == Keys.Escape || key == Keys.LButton || key == Keys.RButton || key == Keys.None) return;
@@ -243,6 +247,8 @@ class LauncherContext : ApplicationContext {
   LocalServer server;
   MainWindow main;
   MiniMapHost overlay;
+  MiniMapHost compassWin;
+  static string CompassOpenFlag { get { return Path.Combine(Program.DataDir, "compass-open.txt"); } }
   Control ui;                     // 用来把服务线程的请求切回界面线程
   int overlayRequestedAt = -1;    // 页面点了“打开小地图”的时间，用来显示“正在打开”
   System.Windows.Forms.Timer timer;
@@ -278,7 +284,7 @@ class LauncherContext : ApplicationContext {
     hk = new HotkeyWindow { Pressed = OnHotkey };
     server.HotkeysChanged += () => ui.BeginInvoke((Action)RegisterHotkeys);
     RegisterHotkeys();
-    autoTimer = new System.Windows.Forms.Timer { Interval = 250 };
+    autoTimer = new System.Windows.Forms.Timer { Interval = 1000 };   // 实际频率在 AutoShotTick 里按截图间隔调整
     autoTimer.Tick += (s, e) => AutoShotTick();
     autoTimer.Start();
 
@@ -287,6 +293,20 @@ class LauncherContext : ApplicationContext {
     timer.Start();
 
     if (overlayOnly) OpenOverlay(); else ShowMain();
+    if (File.Exists(CompassOpenFlag)) OpenCompass();   // 上次退出时罗盘开着，就接着打开
+  }
+
+  void OpenCompass() {
+    if (compassWin != null) return;
+    compassWin = new MiniMapHost(Path.Combine(Program.DataDir, "compass-window.txt"), tray, server, true);
+    compassWin.FormClosed += (s, e) => { compassWin = null; };
+    compassWin.Show();
+    try { File.WriteAllText(CompassOpenFlag, "1"); } catch { }
+  }
+  void CompassCommand(string cmd) {
+    if (cmd == "start") OpenCompass();
+    else if (cmd == "stop") { Program.TryDelete(CompassOpenFlag); if (compassWin != null) compassWin.CloseOverlay(); }
+    else if (compassWin != null) compassWin.Place(cmd);
   }
 
   // 本地服务跑在程序自己里面（不需要 Node.js）
@@ -301,6 +321,8 @@ class LauncherContext : ApplicationContext {
         else if (!open && overlay != null) overlay.CloseOverlay();
       }));
     };
+    server.CompassState = () => compassWin != null ? "running" : "stopped";
+    server.CompassCommand = cmd => ui.BeginInvoke((Action)(() => CompassCommand(cmd)));
     if (server.Start()) return true;
     MessageBox.Show("端口 " + Program.Port + " 被别的程序占用了，本程序没法启动。\n\n请检查是不是已经开着另一个地图程序，关掉后再打开。",
                     Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -428,6 +450,7 @@ class LauncherContext : ApplicationContext {
     if (autoTimer != null) autoTimer.Stop();
     if (hk != null) { for (int i = 1; i <= LocalServer.HotkeyActions.Length; i++) UnregisterHotKey(hk.Handle, i); hk.DestroyHandle(); hk = null; }
     if (overlay != null) overlay.CloseOverlay();
+    if (compassWin != null) compassWin.CloseOverlay();   // 不删“开着”的标记，下次启动接着打开
     if (main != null) main.ForceClose();
     if (server != null) server.Stop();
     tray.Visible = false;
@@ -533,10 +556,13 @@ class MiniMapHost : Form {
   public bool Locked { get { return locked; } }
   public bool Hidden { get { return hidden; } }
 
-  public MiniMapHost(string settingsPath, NotifyIcon trayIcon, LocalServer srv) {
-    settingsFile = settingsPath; tray = trayIcon; server = srv;
+  // 罗盘窗口也用这个类：没有“只在截图后显示”和圆形，背景是抠色（这个颜色的像素透明、鼠标点穿）
+  readonly bool compass;
+  public static readonly Color KeyColor = Color.FromArgb(1, 2, 3);
+  public MiniMapHost(string settingsPath, NotifyIcon trayIcon, LocalServer srv, bool isCompass = false) {
+    settingsFile = settingsPath; tray = trayIcon; server = srv; compass = isCompass;
     lastShotCount = server != null ? server.NewShotCount : 0;
-    Text = "塔科夫小地图";
+    Text = compass ? "塔科夫罗盘" : "塔科夫小地图";
     FormBorderStyle = FormBorderStyle.None;
     ShowInTaskbar = false;
     TopMost = true;
@@ -544,14 +570,17 @@ class MiniMapHost : Form {
     BackColor = Color.FromArgb(28, 31, 37);
     DoubleBuffered = true;
     var wa = Screen.PrimaryScreen.WorkingArea;
-    Bounds = new Rectangle(wa.Right - 420, wa.Top + 40, 400, 360);
-    MinimumSize = new Size(100, 80);   // 可以拖得很小，只看角色附近一小块
+    Bounds = compass ? new Rectangle(wa.Left + (wa.Width - 640) / 2, wa.Top + 8, 640, 96)
+                     : new Rectangle(wa.Right - 420, wa.Top + 40, 400, 360);
+    MinimumSize = compass ? new Size(200, 50) : new Size(100, 80);   // 可以拖得很小，只看角色附近一小块
     LoadSettings();
     // 刚打开时先显示一会儿（解锁状态多给点时间拖到合适位置），之后再按“只在截图后显示”隐藏
     peekUntil = Environment.TickCount + (locked ? 3000 : 10000);
 
-    view = new Panel { BackColor = Color.FromArgb(14, 15, 18) };
-    web = Program.CreateWebView("/?overlay=1", Color.FromArgb(14, 15, 18));
+    Color bg = compass ? KeyColor : Color.FromArgb(14, 15, 18);
+    view = new Panel { BackColor = bg };
+    // 罗盘：网页背景全透明，露出后面抠色的窗口底色，抠色那部分再被系统变透明
+    web = Program.CreateWebView(compass ? "/?compass=1" : "/?overlay=1", compass ? Color.Transparent : bg);
     web.Dock = DockStyle.Fill;
     view.Controls.Add(web);
     Controls.Add(view);
@@ -589,7 +618,7 @@ class MiniMapHost : Form {
     base.OnShown(e);
     ApplyMode();
     BeginInvoke((Action)ApplyMode);   // 显示完、网页控件挂上之后再套一次，确保“锁定”生效
-    if (!hintShown) {
+    if (!hintShown && !compass) {
       hintShown = true;
       tray.ShowBalloonTip(4000, "塔科夫小地图", lockKeyText + " 锁定/解锁。其他快捷键可以在主窗口的“快捷键”里查看和修改。", ToolTipIcon.Info);
     }
@@ -619,7 +648,7 @@ class MiniMapHost : Form {
     using (var pen = new Pen(Color.FromArgb(214, 178, 94), 2)) gr.DrawRectangle(pen, 1, 1, ClientSize.Width - 2, ClientSize.Height - 2);
     using (var f = new Font("Microsoft YaHei UI", 8.5f))
     using (var br = new SolidBrush(Color.FromArgb(214, 178, 94)))
-      gr.DrawString("拖这里移动 · 拖边缘缩放 · " + lockKeyText + " 锁定", f, br, EDGE + 2, 4);
+      gr.DrawString(compass ? "罗盘：拖这里移动 · 拖边缘改宽度 · 在主窗口里锁定" : "拖这里移动 · 拖边缘缩放 · " + lockKeyText + " 锁定", f, br, EDGE + 2, 4);
   }
 
   void DoLayout() {
@@ -661,7 +690,7 @@ class MiniMapHost : Form {
 
   void Tick() {
     CheckSettingsFile();
-    if (server != null) {
+    if (server != null && !compass) {
       var cfg = server.OverlaySettings();
       peekActive = (bool)cfg["peek"];
       bool r = (bool)cfg["round"];
@@ -695,7 +724,9 @@ class MiniMapHost : Form {
     if (locked) ex |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
     else ex &= ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
     SetWindowLongPtr(Handle, GWL_EXSTYLE, new IntPtr(ex));
-    SetLayeredWindowAttributes(Handle, 0, (byte)(locked ? alpha : Math.Max(alpha, 235)), 2);
+    // 罗盘：LWA_COLORKEY | LWA_ALPHA，抠色背景透明
+    uint key = (uint)(KeyColor.R | (KeyColor.G << 8) | (KeyColor.B << 16));
+    SetLayeredWindowAttributes(Handle, compass ? key : 0, (byte)(locked ? alpha : Math.Max(alpha, 235)), compass ? 3u : 2u);
     SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     DoLayout();
     Invalidate();
@@ -710,7 +741,7 @@ class MiniMapHost : Form {
       var p = File.ReadAllText(settingsFile).Trim().Split(',');
       alpha = int.Parse(p[4]); locked = p[5] == "1";
     } catch { }
-    var r = Program.LoadBounds(settingsFile, 160, 140);
+    var r = compass ? Program.LoadBounds(settingsFile, 200, 50) : Program.LoadBounds(settingsFile, 160, 140);
     if (r.HasValue) Bounds = r.Value;
   }
   void SaveSettings() {
@@ -718,6 +749,15 @@ class MiniMapHost : Form {
       File.WriteAllText(settingsFile, Left + "," + Top + "," + Right + "," + Bottom + "," + alpha + "," + (locked ? 1 : 0));
       settingsStamp = File.GetLastWriteTimeUtc(settingsFile);
     } catch { }
+  }
+
+  // 罗盘：放到窗口所在屏幕的顶部 / 底部居中，大小不变
+  public void Place(string where) {
+    var wa = Screen.FromControl(this).WorkingArea;
+    int x = wa.Left + (wa.Width - Width) / 2;
+    int y = where == "bottom" ? wa.Bottom - Height - 8 : wa.Top + 8;
+    Location = new Point(x, y);
+    SaveSettings();
   }
 
   public void CloseOverlay() {

@@ -21,9 +21,13 @@ const TRADER_ZH = {
 
 (async () => {
   console.log("正在下载任务数据（约 2MB）…");
-  const [tasksData, en, zh, mapsData, tradersEn] = await Promise.all([
-    get("tasks"), get("tasks_en"), get("tasks_zh"), get("maps"), get("traders_en"),
+  const [tasksData, en, zh, mapsData, tradersEn, itemsZh, itemsEn] = await Promise.all([
+    get("tasks"), get("tasks_en"), get("tasks_zh"), get("maps"), get("traders_en"), get("items_zh"), get("items_en"),
   ]);
+  // 钥匙名字（物品 ID -> 中文名）
+  const itemName = (id) => itemsZh[id + " Name"] || itemsEn[id + " Name"] || id;
+  // requiredKeys 是“几选一”的列表：[[A, B], [C]] = (A 或 B) 和 C
+  const keyText = (alts) => [...new Set((alts || []).map(itemName))].join(" 或 ");
   const tr = (k) => (k && (zh[k] || en[k])) || "";
   const mapKey = {};
   for (const m of Object.values(mapsData.maps)) mapKey[m.id] = m.normalizedName;
@@ -33,6 +37,7 @@ const TRADER_ZH = {
   for (const t of Object.values(tasksData.tasks)) {
     const objectives = [];
     const maps = new Set();
+    const keys = new Set();   // 可能需要的钥匙
     if (t.map && mapKey[t.map]) maps.add(mapKey[t.map]);
     for (const o of t.objectives || []) {
       for (const m of o.maps || []) if (mapKey[m]) maps.add(mapKey[m]);
@@ -43,18 +48,22 @@ const TRADER_ZH = {
       const locs = (o.possibleLocations || []).filter((l) => mapKey[l.map]).map((l) => ({
         m: mapKey[l.map], pts: (l.positions || []).map((p) => [round(p.x), round(p.z), round(p.y)]),
       }));
+      const okeys = (o.requiredKeys || []).map(keyText).filter(Boolean);
+      for (const k of okeys) keys.add(k);
       if (!zones.length && !locs.length) continue;
       const qi = o.questItem && questItems[o.questItem];
       objectives.push({
         d: tr(o.description), type: o.type, opt: !!o.optional,
-        item: qi ? tr(qi.name) : undefined, zones, locs,
+        item: qi ? tr(qi.name) : undefined, keys: okeys.length ? okeys : undefined, zones, locs,
       });
     }
+    for (const nk of t.neededKeys || []) { const k = keyText(nk.keys); if (k) keys.add(k); }
     const traderName = tradersEn[t.trader + " Nickname"] || "";
     out.push({
       id: t.id, n: tr(t.name), en: en[t.name] || "", trader: TRADER_ZH[traderName] || traderName,
       lvl: t.minPlayerLevel || 0, kappa: !!t.kappaRequired, faction: t.factionName || "Any",
-      maps: [...maps], obj: objectives,
+      // “A 或 B”已经写了，就不再单独列 A、B
+      maps: [...maps], keys: [...keys].filter((k) => ![...keys].some((o) => o !== k && o.split(" 或 ").includes(k))), obj: objectives,
     });
   }
   out.sort((a, b) => a.lvl - b.lvl || a.n.localeCompare(b.n, "zh"));

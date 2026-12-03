@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 
 # 运行需要的文件（源代码、编译脚本、数据更新脚本、开发配置都不带）
 $files = @(
-  "TarkovMap.exe", "index.html", "maps-config.js", "extracts.js", "tasks.js", "places.js", "team.js",
+  "TarkovMap.exe", "index.html", "maps-config.js", "extracts.js", "exit-zones.js", "tasks.js", "places.js", "team.js",
   "使用说明.txt", "vendor\leaflet.js", "vendor\leaflet.css",
   "lib\Microsoft.Web.WebView2.Core.dll", "lib\Microsoft.Web.WebView2.WinForms.dll", "lib\WebView2Loader.dll"
 )

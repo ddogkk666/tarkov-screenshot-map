@@ -18,7 +18,7 @@
   const TEST = params.get("teamtest");   // 调试用：同一台电脑开几个页面模拟几个人
   const P2P = !!window.RTCPeerConnection && !params.has("teamnop2p");   // 调试用：模拟直连失败
   const PAGE_ID = rndHex(6);
-  const ROLE = TEST ? "test" : OVERLAY ? "overlay" : "main";
+  const ROLE = TEST ? "test" : COMPASS ? "compass" : OVERLAY ? "overlay" : "main";   // 罗盘窗口只看，不负责连接
   const enc = new TextEncoder(), dec = new TextDecoder();
 
   const team = { cfg: null, owner: false, run: null, peers: new Map(), view: [], status: null, lastPos: null, lastPosS: 0, pings: new Map() };
@@ -640,6 +640,15 @@
       .map((p) => ({ name: `${PING_TYPES[p.type].glyph} ${p.name}的${PING_TYPES[p.type].name}`, color: p.color,
         d: Math.hypot(p.x - me.x, p.z - me.z), dir: relDir(me, p.x, p.z) }));
     return [...mates.sort((a, b) => a.d - b.d).slice(0, 4), ...pings.sort((a, b) => a.d - b.d).slice(0, 3)];
+  };
+  // HUD 罗盘：同一张图上的队友和标点的坐标
+  window.teamCompassRows = (me) => {
+    if (!me) return [];
+    const mates = team.view.filter((p) => p.pos && geo(p.pos.map) === geo(state.mapKey))
+      .map((p) => ({ name: p.name, color: p.color, x: p.pos.x, z: p.pos.z }));
+    const pings = activePings().filter((p) => geo(p.map) === geo(state.mapKey))
+      .map((p) => ({ name: `${PING_TYPES[p.type].glyph} ${p.name}的${PING_TYPES[p.type].name}`, color: p.color, x: p.x, z: p.z }));
+    return [...mates, ...pings];
   };
   // “角色周围的箭头”和“箭头旁的距离”两个开关，主窗口和小地图同步
   for (const id of ["teamArrows", "teamArrowDist"]) {
