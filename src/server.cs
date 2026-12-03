@@ -862,16 +862,17 @@ class LocalServer {
   }
 
   // ---------- 快捷键（存在 hotkeys.json，由程序主体注册成全局快捷键） ----------
-  public static readonly string[] HotkeyActions = { "lock", "hide", "alphaUp", "alphaDown", "close", "removeWp", "pingHere", "toggleMain" };
+  public static readonly string[] HotkeyActions = { "lock", "hide", "alphaUp", "alphaDown", "close", "removeWp", "pingHere", "toggleMain", "autoShot" };
   public static readonly Dictionary<string, string> HotkeyNames = new Dictionary<string, string> {
     { "lock", "锁定/解锁小地图" }, { "hide", "隐藏/显示小地图" }, { "alphaUp", "小地图更不透明" },
     { "alphaDown", "小地图更透明" }, { "close", "关闭小地图" }, { "removeWp", "移除下一个路径点" },
     { "pingHere", "在我的位置给队友标“危险”" }, { "toggleMain", "打开地图窗口 / 回到游戏" },
+    { "autoShot", "开启/关闭自动截图" },
   };
   static readonly Dictionary<string, string> HotkeyDefaults = new Dictionary<string, string> {
     { "lock", "Ctrl+Alt+M" }, { "hide", "Ctrl+Alt+H" }, { "alphaUp", "Ctrl+Alt+Up" },
     { "alphaDown", "Ctrl+Alt+Down" }, { "close", "Ctrl+Alt+Q" }, { "removeWp", "Ctrl+Alt+D" }, { "pingHere", "Ctrl+Alt+P" },
-    { "toggleMain", "Ctrl+Alt+T" },
+    { "toggleMain", "Ctrl+Alt+T" }, { "autoShot", "Ctrl+Alt+S" },
   };
   static readonly Regex ReHotkey = new Regex(@"^((Ctrl|Alt|Shift|Win)\+){1,4}([A-Z]|D[0-9]|F([1-9]|1[0-9]|2[0-4])|Up|Down|Left|Right|NumPad[0-9]|Home|End|Insert|Delete|PageUp|PageDown|Space)$");
   // 必须带 Ctrl 或 Alt，免得抢走游戏里的普通按键
@@ -923,7 +924,7 @@ class LocalServer {
   static readonly HashSet<string> BannedShotKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Escape", "LButton", "RButton", "None" };
   static bool ValidShotKey(string k) { return ReShotKeyName.IsMatch(k) && !BannedShotKeys.Contains(k); }
   readonly object autoLock = new object();
-  bool autoOn = false, autoRaidOnly = true; string autoKey = "PrintScreen"; double autoSecs = 10;
+  bool autoOn = false, autoRaidOnly = true, autoConfirmed = false; string autoKey = "PrintScreen"; double autoSecs = 10;
   public string AutoShotStatus = "off";   // 程序主体填：off / waiting / running
   public int AutoShotCount = 0;           // 本次开启后按了几次
   bool autoLoaded = false;
@@ -935,7 +936,24 @@ class LocalServer {
     autoKey = c.TryGetValue("key", out v) && v is string && ValidShotKey((string)v) ? (string)v : "PrintScreen";
     autoSecs = c.TryGetValue("secs", out v) && Num(v, out d) ? ClampSecs(d) : 10;
     autoRaidOnly = !(c.TryGetValue("raidOnly", out v) && v is bool && !(bool)v);   // 默认只在局内按
+    // 在页面里看过风险提示并开启过一次（以前开着的也算）：之后才能用快捷键开关
+    autoConfirmed = autoOn || (c.TryGetValue("confirmed", out v) && v is bool && (bool)v);
     autoLoaded = true;
+  }
+  void SaveAutoShot() {
+    lock (fileLock) WriteJsonFile("autoshot.json", new Dictionary<string, object> {
+      { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs }, { "raidOnly", autoRaidOnly }, { "confirmed", autoConfirmed } });
+  }
+  // 快捷键开关自动截图。返回 null = 还没在页面里确认过风险提示，不能用快捷键开
+  public bool? ToggleAutoShot() {
+    lock (autoLock) {
+      if (!autoLoaded) lock (fileLock) LoadAutoShot();
+      if (!autoOn && !autoConfirmed) return null;
+      autoOn = !autoOn;
+      if (autoOn) AutoShotCount = 0;
+      SaveAutoShot();
+      return autoOn;
+    }
   }
   // 程序主体每次检查时调用
   // 间隔最短 0.2 秒，按 0.1 秒取整
@@ -957,9 +975,9 @@ class LocalServer {
           autoKey = k;
         }
         if (body.ContainsKey("secs") && Num(body["secs"], out d)) autoSecs = ClampSecs(d);
-        if (body.ContainsKey("on")) { bool on = Truthy(body["on"]); if (on && !autoOn) AutoShotCount = 0; autoOn = on; }
+        if (body.ContainsKey("on")) { bool on = Truthy(body["on"]); if (on && !autoOn) AutoShotCount = 0; autoOn = on; if (on) autoConfirmed = true; }
         if (body.ContainsKey("raidOnly")) autoRaidOnly = Truthy(body["raidOnly"]);
-        lock (fileLock) WriteJsonFile("autoshot.json", new Dictionary<string, object> { { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs }, { "raidOnly", autoRaidOnly } });
+        SaveAutoShot();
       }
       SendJson(s, new Dictionary<string, object> {
         { "on", autoOn }, { "key", autoKey }, { "secs", autoSecs }, { "raidOnly", autoRaidOnly },

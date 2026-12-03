@@ -847,7 +847,10 @@ async function setMap(key, userChose) {
         g.style.display = isBase ? "" : "none";
       }
       svgRoot = outer;
-      L.svgOverlay(outer, m.svgBounds ? boundsOf(m.svgBounds) : bounds, { interactive: false }).addTo(map);
+      // 矢量地图放在自己的一层（在图块之上、在出生点 / 危险区域 / 撤离点范围这些画出来的形状之下）。
+      // 以前和那些形状放在同一层，地图图片是后加载的，会把它们盖住。
+      if (!map.getPane("mapSvg")) map.createPane("mapSvg").style.zIndex = 300;
+      L.svgOverlay(outer, m.svgBounds ? boundsOf(m.svgBounds) : bounds, { interactive: false, pane: "mapSvg" }).addTo(map);
     } catch (e) {
       showMapMsg("地图图片加载失败（" + e.message + "）。检查网络后切换一下地图重试。");
     }

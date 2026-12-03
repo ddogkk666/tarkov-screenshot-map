@@ -366,7 +366,7 @@ class LauncherContext : ApplicationContext {
       if (keys[a] == "") { status[a] = "off"; continue; }
       if (!Program.ParseHotkey(keys[a], out mod, out vk)) { status[a] = "fail"; continue; }
       bool ok = RegisterHotKey(hk.Handle, i + 1, mod | 0x4000, vk);   // MOD_NOREPEAT
-      if (a != "removeWp" && a != "pingHere" && a != "toggleMain" && overlay == null) {
+      if (a != "removeWp" && a != "pingHere" && a != "toggleMain" && a != "autoShot" && overlay == null) {
         // 小地图没开：先试注册一下看有没有被别的程序占用，然后放掉
         if (ok) UnregisterHotKey(hk.Handle, i + 1);
         status[a] = ok ? "idle" : "fail";
@@ -384,6 +384,16 @@ class LauncherContext : ApplicationContext {
     if (a == "removeWp") { RunInPage("typeof removeNextWaypoint === 'function' ? removeNextWaypoint() : ''", "setTimeout(loadNav, 300)"); return; }
     if (a == "pingHere") { RunInPage("typeof teamPingHere === 'function' ? teamPingHere() : ''", "0"); return; }
     if (a == "toggleMain") { ToggleMain(); return; }
+    if (a == "autoShot") {
+      var on = server.ToggleAutoShot();
+      if (on == null) tray.ShowBalloonTip(4000, Program.AppName, "第一次开启自动截图要在主窗口「⚙ 设置 → 自动截图」里勾选（会先提示封号风险），之后才能用快捷键开关。", ToolTipIcon.Info);
+      else {
+        tray.ShowBalloonTip(1500, Program.AppName, on.Value ? "自动截图：已开启" : "自动截图：已关闭", ToolTipIcon.Info);
+        System.Media.SystemSounds.Asterisk.Play();   // 在游戏里看不到气泡时也能听出来
+      }
+      AutoShotTick();
+      return;
+    }
     if (overlay == null) return;
     if (a == "lock") overlay.ToggleLock();
     else if (a == "hide") overlay.ToggleHidden();
