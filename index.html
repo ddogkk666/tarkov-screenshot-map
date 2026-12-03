@@ -34,6 +34,11 @@
   .pos { font-family: Consolas, monospace; font-size: 13px; background: #15171b; border: 1px solid var(--line);
     border-radius: 6px; padding: 8px 10px; white-space: pre; }
   .check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  /* “地图显示”里每个开关前面的小图标（和地图上画的一样） */
+  .check .lg-ic { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 16px; margin: 0 -2px; }
+  .check .lg-ic.sm { width: 16px; }
+  /* 设置里勾了“隐藏功能说明文字”：说明性的提示和标题里括号的解释都不显示 */
+  body.no-desc .desc { display: none !important; }
   .hint { font-size: 12px; color: var(--muted); }
   .hint b { color: var(--text); font-weight: normal; }
   details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
@@ -157,6 +162,8 @@
   .stylegrid input[type=number] { width: 100%; padding: 2px 4px; font-size: 12px; }
   input[type=number] { background: #252931; color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
   .lblgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 6px; }
+  .lblgrid.loot { grid-template-columns: repeat(2, 1fr); }
+  .lblgrid.loot .check { gap: 6px; }
   .swatches { display: flex; gap: 5px; flex: 1; flex-wrap: wrap; }
   .swatches button { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 2px solid #111; flex: none; }
   .swatches button.on { border-color: #fff; box-shadow: 0 0 0 1px #111; }
@@ -237,9 +244,14 @@
 </head>
 <body>
 <aside>
-  <h1>塔科夫截图定位地图<small>按截图键即可在地图上标出你的位置</small></h1>
+  <h1>塔科夫截图定位地图<small class="desc">按截图键即可在地图上标出你的位置</small></h1>
 
   <div class="tabs" id="asideTabs"><button data-tab="map">地图</button><button data-tab="settings">⚙ 设置</button></div>
+
+  <section class="tab-settings">
+    <span class="lbl">界面</span>
+    <label class="check"><input type="checkbox" id="hideDesc"> 隐藏功能说明文字（熟悉以后用，界面更紧凑）</label>
+  </section>
 
   <section class="tab-settings">
     <span class="lbl">截图文件夹（必选）</span>
@@ -261,27 +273,27 @@
   <section id="lockSection">
     <span class="lbl">钥匙门搜索</span>
     <input type="text" id="lockSearch" placeholder="搜钥匙名或位置，如 宿舍、314、检查站">
-    <div class="hint" id="lockSearchHint">搜到的门在地图上显示成绿色，不用打开“显示上锁的门”。多个关键词用逗号隔开。</div>
+    <div class="hint desc" id="lockSearchHint">搜到的门在地图上显示成绿色，不用打开“显示上锁的门”。多个关键词用逗号隔开。</div>
     <div class="lockres" id="lockResults"></div>
   </section>
 
   <section>
     <span class="lbl">路径点 / 导航</span>
     <button id="wpAdd">＋ 添加路径点（然后点地图）</button>
-    <div class="hint">也可以在地图上<b>右键</b>直接添加。点地图上的路径点或任务点，就会开始导航到那里。</div>
+    <div class="hint desc">也可以在地图上<b>右键</b>直接添加。点地图上的路径点或任务点，就会开始导航到那里。</div>
     <div class="wplist" id="wpList"></div>
     <label for="navSel" class="lbl" style="margin-top:4px">导航到</label>
     <select id="navSel"></select>
     <label class="check"><input type="checkbox" id="navArrows" checked> 角色周围显示指向箭头（路径点和任务）</label>
     <label class="check"><input type="checkbox" id="navHudOn" checked> 显示导航提示条（地图上方的目标名字、方向和距离）</label>
     <label class="check"><input type="checkbox" id="wpChain"> 路径点连成路线（1→2→3，按顺序走，走到一个自动导航下一个）</label>
-    <div class="hint" id="wpHkHint"></div>
+    <div class="hint desc" id="wpHkHint"></div>
     <span class="lbl" style="margin-top:6px">给队友标点（需要先加入队伍，3 分钟后自动消失）</span>
     <div class="seg" id="pingSeg">
       <button data-t="mark">📍 标记</button><button data-t="danger">⚠ 危险</button><button data-t="gather">🚩 集合</button>
     </div>
     <button id="pingClear" style="text-align:center">清除我的标点</button>
-    <div class="hint">点上面的按钮，再点地图放标点；也可以 Shift+右键 直接标记。<b>点一下地图上的标点就能移除</b>（自己的标点队友那边也会消失，队友的标点只在你这里隐藏）。游戏里按 Ctrl+Alt+P 在自己的位置标“危险”。</div>
+    <div class="hint desc">点上面的按钮，再点地图放标点；也可以 Shift+右键 直接标记。<b>点一下地图上的标点就能移除</b>（自己的标点队友那边也会消失，队友的标点只在你这里隐藏）。游戏里按 Ctrl+Alt+P 在自己的位置标“危险”。</div>
   </section>
 
   <section id="ovSection" style="display:none">
@@ -338,7 +350,7 @@
       <label class="check"><input type="checkbox" id="cpEx"> 撤离点 / 转图点</label>
       <input type="checkbox" id="cpExName" title="显示撤离点名字"><input type="checkbox" id="cpExDist" title="显示距离">
     </div>
-    <div class="hint">撤离点跟地图上显示的一样（按阵营和出生区，这局用不了的不显示）。物资种类跟“地图显示”里勾的战利品一样；任务是左边勾选的任务。方向按最近一次截图时的朝向，转身后要再截一次图才会更新。</div>
+    <div class="hint desc">撤离点跟地图上显示的一样（按阵营和出生区，这局用不了的不显示）。物资种类跟“地图显示”里勾的战利品一样；任务是左边勾选的任务。方向按最近一次截图时的朝向，转身后要再截一次图才会更新。</div>
   </section>
 
   <section id="teamSection">
@@ -362,7 +374,7 @@
     <div class="near" id="teamList"></div>
     <label class="check"><input type="checkbox" id="teamArrows" checked> 角色周围显示指向队友的箭头</label>
     <label class="check" style="padding-left:22px"><input type="checkbox" id="teamArrowDist" checked> 箭头旁边显示距离</label>
-    <div class="hint">只在你按截图键时发送位置，内容用密码加密。地图上显示每个队友最近一次截图时的位置和朝向。</div>
+    <div class="hint desc">只在你按截图键时发送位置，内容用密码加密。地图上显示每个队友最近一次截图时的位置和朝向。</div>
     <details>
       <summary>中转服务器（一般不用改）</summary>
       <textarea id="teamRelays" rows="3" spellcheck="false" style="font:11.5px Consolas,monospace;resize:vertical"></textarea>
@@ -370,7 +382,7 @@
         <button id="teamRelaySave">保存</button>
         <button id="teamRelayReset">恢复默认</button>
       </div>
-      <div class="hint">每行一个 MQTT WebSocket 地址，同时连接全部，任意一个能用就行。队友之间至少要有一个相同的地址。</div>
+      <div class="hint desc">每行一个 MQTT WebSocket 地址，同时连接全部，任意一个能用就行。队友之间至少要有一个相同的地址。</div>
     </details>
   </section>
 
@@ -381,7 +393,7 @@
       <span class="hint" style="flex:none">游戏里的截图键</span>
       <button id="asKey" style="flex:1;text-align:center;font-family:Consolas,'Microsoft YaHei UI',monospace" title="点一下，再按你在游戏里绑定的截图键"></button>
     </div>
-    <div class="hint" id="asKeyHint">点上面的按钮，再按一下你在游戏里绑定的截图键（键盘上的键或鼠标中键 / 侧键都行）。Esc 是取消，不能绑定。</div>
+    <div class="hint desc" id="asKeyHint">点上面的按钮，再按一下你在游戏里绑定的截图键（键盘上的键或鼠标中键 / 侧键都行）。Esc 是取消，不能绑定。</div>
     <div class="row" style="align-items:center">
       <span class="hint" style="flex:none">每隔</span>
       <input type="number" id="asSecs" min="0.2" max="600" step="0.1" style="width:4.5em;flex:none;padding:4px 6px">
@@ -432,7 +444,7 @@
     <label class="check"><input type="checkbox" id="showScavSpawns"> 显示 Scav 出生点</label>
     <label class="check"><input type="checkbox" id="showGuns"> 显示固定机枪 / 榴弹发射器</label>
     <span class="lbl" style="margin-top:6px">战利品 · 高级容器（位置固定，每局都在）</span>
-    <div class="lblgrid">
+    <div class="lblgrid loot">
       <label class="check"><input type="checkbox" id="lootSafe"> 保险箱</label>
       <label class="check"><input type="checkbox" id="lootPc"> 电脑机箱</label>
       <label class="check"><input type="checkbox" id="lootTech"> 技术物资箱</label>
@@ -442,7 +454,7 @@
       <label class="check"><input type="checkbox" id="lootWeapon"> 武器箱</label>
     </div>
     <span class="lbl" style="margin-top:4px">战利品 · 高价值物品（10 万卢布以上，可能刷新的位置）</span>
-    <div class="lblgrid">
+    <div class="lblgrid loot">
       <label class="check" title="红卡、绿卡、蓝卡、黑卡、实验室门禁卡"><input type="checkbox" id="lootVCard"> 门禁卡</label>
       <label class="check" title="各地图的贵重钥匙"><input type="checkbox" id="lootVKey"> 钥匙</label>
       <label class="check" title="显卡、Tetriz、VPX 等"><input type="checkbox" id="lootVElec"> 显卡/电子</label>
@@ -458,7 +470,7 @@
         <button data-v="all">都显示</button><button data-v="dim">半透明</button><button data-v="only">不显示</button>
       </div>
     </div>
-    <div class="hint">当前楼层看地图上方的“楼层”：选“按高度自动”时跟着你截图时的高度变。战利品只是可能刷新的位置，不代表这局一定有东西。</div>
+    <div class="hint desc">当前楼层看地图上方的“楼层”：选“按高度自动”时跟着你截图时的高度变。战利品只是可能刷新的位置，不代表这局一定有东西。</div>
     <span class="lbl" style="margin-top:4px">在地图上直接显示名称（不勾时鼠标移上去才显示）</span>
     <div class="lblgrid">
       <label class="check"><input type="checkbox" id="lblEx" checked> 撤离点</label>
@@ -486,7 +498,7 @@
     <div id="stylePanel" style="display:none;flex-direction:column;gap:6px">
       <div class="stylegrid" id="styleGrid"></div>
       <button id="styleReset" style="text-align:center">全部恢复默认</button>
-      <div class="hint">大小是图标的百分比，文字是名字的字号（像素）。主窗口和小地图一起变。</div>
+      <div class="hint desc">大小是图标的百分比，文字是名字的字号（像素）。主窗口和小地图一起变。</div>
     </div>
     <span class="lbl" style="margin-top:4px">离你最近</span>
     <div class="near" id="nearList"><span class="hint">有位置后显示</span></div>
@@ -540,7 +552,7 @@
     <span class="lbl">快捷键（游戏里也能用）</span>
     <div class="hklist" id="hkList"></div>
     <button id="hkReset" style="text-align:center">恢复默认快捷键</button>
-    <div class="hint">点右边的按钮，再按下新的组合键（要带 Ctrl 或 Alt）。按 Esc 取消，按 Delete 清除。</div>
+    <div class="hint desc">点右边的按钮，再按下新的组合键（要带 Ctrl 或 Alt）。按 Esc 取消，按 Delete 清除。</div>
   </section>
 
   <div class="hint tab-both" style="margin-top:auto">地图与坐标校准数据来自 <a href="https://tarkov.dev" target="_blank" style="color:var(--accent)">tarkov.dev</a> 社区项目。</div>
@@ -1841,6 +1853,59 @@ function setStatus(which, cls, text) {
   $(which + "Status").textContent = text;
 }
 
+/* ---------- “地图显示”开关前面的图标：和地图上画的图标一样，颜色跟着“自定义点的颜色”变 ---------- */
+function renderLayerIcons() {
+  const C = (k) => STYLE[k].c;
+  const dot = (c) => `<svg width="12" height="12" viewBox="-6 -6 12 12"><circle r="4.8" fill="${c}" stroke="#111" stroke-width="1.6"/></svg>`;
+  const ring = (c, dash) => `<svg width="14" height="14" viewBox="-7 -7 14 14"><circle r="5.5" fill="${c}" fill-opacity=".3" stroke="${c}" stroke-width="1.6"${dash ? ' stroke-dasharray="3 2"' : ""}/></svg>`;
+  const icons = {
+    showEx: `<svg width="20" height="12" viewBox="0 0 20 12"><circle cx="6" cy="6" r="4.6" fill="${C("pmc")}" stroke="#111" stroke-width="1.5"/><circle cx="14" cy="6" r="4.6" fill="${C("scav")}" stroke="#111" stroke-width="1.5"/></svg>`,
+    showTr: dot(C("transit")),
+    showPlaces: `<span style="font-size:11px;font-weight:700;color:${C("place")};text-shadow:0 0 2px #000">地</span>`,
+    showLocks: POI_ICONS.lock(C("lock"), 15, 15),
+    showSwitches: POI_ICONS.switch(C("switch"), 15, 15),
+    showBtr: POI_ICONS.btr(C("btr"), 22, 12),
+    showBoss: POI_ICONS.boss(C("boss"), 15, 15),
+    showHazards: ring(C("hazard"), true),
+    showPmcSpawns: ring(C("pmcSpawn")),
+    showScavSpawns: ring(C("scavSpawn")),
+    showGuns: POI_ICONS.gun(C("gun"), 20, 14),
+  };
+  for (const [t, box, , ch] of LOOT_TYPES) icons[box] = ["sm", POI_ICONS.container(C("c_" + t), 14, 14, ch)];
+  for (const [g, box, , ch] of LOOT_ITEM_GROUPS) icons[box] = ["sm", POI_ICONS.valuable(C("v_" + g), 15, 15, ch)];
+  for (const [id, v] of Object.entries(icons)) {
+    const el = $(id);
+    if (!el || !el.parentElement) continue;
+    let sp = el.nextElementSibling;
+    if (!sp || !sp.classList.contains("lg-ic")) { sp = document.createElement("span"); el.after(sp); }
+    const [cls, html] = Array.isArray(v) ? v : ["", v];
+    sp.className = "lg-ic" + (cls ? " " + cls : "");
+    sp.innerHTML = html;
+  }
+}
+renderLayerIcons();
+
+/* ---------- 隐藏功能说明文字（存在本地存储，所有窗口一起变） ---------- */
+// 小标题末尾括号里的解释，比如“游戏内小地图（悬浮在游戏画面上）”，也算说明
+for (const el of document.querySelectorAll("aside .lbl, aside label.check")) {
+  // 小标题里可能有折叠箭头，只处理最后一段文字
+  const tn = [...el.childNodes].reverse().find((n) => n.nodeType === 3 && n.textContent.trim());
+  const m = tn && tn.textContent.match(/^([\s\S]*?)\s*(（[^（）]*）)\s*$/);
+  if (!m || !m[1].trim()) continue;   // 整段都是括号的不动，免得只剩一个勾
+  const sp = document.createElement("span");
+  sp.className = "desc"; sp.textContent = m[2];
+  tn.textContent = m[1];
+  tn.after(sp);
+}
+function applyHideDesc() {
+  const on = localStorage.getItem("hideDesc") === "1";
+  document.body.classList.toggle("no-desc", on);
+  $("hideDesc").checked = on;
+}
+$("hideDesc").onchange = () => { localStorage.setItem("hideDesc", $("hideDesc").checked ? "1" : "0"); applyHideDesc(); $("hideDesc").blur(); };
+window.addEventListener("storage", (e) => { if (e.key === "hideDesc") applyHideDesc(); });
+applyHideDesc();
+
 /* ---------- 启动 ---------- */
 fillMapSelect();
 setMap(state.mapKey, true);
@@ -1909,6 +1974,7 @@ let styleTimer = null;
 function saveStyle() {
   localStorage.setItem("pointStyle", JSON.stringify(STYLE));
   applyStyleColors();
+  renderLayerIcons();
   clearTimeout(styleTimer);
   styleTimer = setTimeout(redrawStyled, 120);
 }
